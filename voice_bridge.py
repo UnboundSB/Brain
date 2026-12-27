@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-Voice bridge for the Brain body.
+Voice bridge for the Brain body — any agent can speak and hear.
 
-Any agent can use this to speak and hear through the local audio service.
-
-Usage:
-  python voice_bridge.py
-
-As a module:
+Usage as a module:
   from voice_bridge import VoiceBridge
   bridge = VoiceBridge()
   bridge.start()
-  bridge.say("Hello from the Brain")
-  text = bridge.listen()  # continuous listen, streams text output
+  bridge.say("Hello from the agent")
+  text = bridge.listen()  # continuous listen, returns transcribed text
   bridge.stop()
+
+Or inject text as if it were spoken input:
+  bridge.inject("move my mouse to bottom left")
+  reply = bridge.think(text)  # your agent logic
+  bridge.say(reply)
 """
 
 import json
@@ -31,8 +31,11 @@ AUDIO_SCRIPT = Path("packages/audio/audio_service.py").resolve()
 class VoiceBridge:
     """
     Voice bridge for any agent.
-    speak() -> text to speech (local speakers)
-    listen() -> continuous listen, streams text output as heard
+
+    say(text)     -> speak through local TTS
+    listen()      -> continuous listen, return transcribed text
+    inject(text)  -> inject text as if it was spoken input (for agent use)
+    converse()    -> full voice loop: listen -> think -> speak
     """
 
     def __init__(self, lang: str = "en"):
@@ -97,11 +100,6 @@ class VoiceBridge:
                 except Exception:
                     pass
 
-    def restart(self) -> bool:
-        self.stop()
-        time.sleep(0.5)
-        return self.start()
-
     # ------------------------------------------------------------------ #
     # Communication
     # ------------------------------------------------------------------ #
@@ -160,7 +158,7 @@ class VoiceBridge:
         return []
 
     # ------------------------------------------------------------------ #
-    # Public API
+    # Public API — Voice
     # ------------------------------------------------------------------ #
     def say(self, text: str) -> bool:
         """Speak text through the computer's speakers. Blocks until done."""
@@ -186,7 +184,6 @@ class VoiceBridge:
             timeout=60.0,
         )
 
-        # Collect all captions from the response buffer
         with self._response_lock:
             all_responses = list(self._responses)
             self._responses.clear()
@@ -201,12 +198,31 @@ class VoiceBridge:
             print(f"[You said]: {text}")
         return text if text else None
 
-    def set_caption_callback(self, cb: Callable[[str], None]):
-        """Set a callback for live captions during listen."""
-        self._on_caption = cb
+    # ------------------------------------------------------------------ #
+    # Public API — Agent text injection (the key method)
+    # ------------------------------------------------------------------ #
+    def inject(self, text: str) -> str:
+        """
+        Inject text as if it were spoken input.
+        The agent uses this when it receives text from any source
+        (user paste, another agent, file, network) and wants to treat
+        it as voice input.
+        Returns the agent's reply (via think).
+        """
+        print(f"[Agent injected]: {text}")
+        reply = self.think(text)
+        self.say(reply)
+        return reply
+
+    def think(self, text: str) -> str:
+        """
+        Agent thinking — replace with your real planner/logic.
+        Returns a text response.
+        """
+        return _default_brain(text)
 
     # ------------------------------------------------------------------ #
-    # Convenience: hear-and-respond loop
+    # Convenience: full voice loop
     # ------------------------------------------------------------------ #
     def converse(self, on_user_text: Optional[Callable[[str], str]] = None,
                  silence_ms: int = 3000):
@@ -218,7 +234,7 @@ class VoiceBridge:
           4. Repeat until user says 'bye'
         """
         if on_user_text is None:
-            on_user_text = _default_brain
+            on_user_text = self.think
 
         print("\n" + "=" * 50)
         print("  BRAIN VOICE — CONTINUOUS LISTEN")
@@ -248,7 +264,7 @@ class VoiceBridge:
 
 
 def _default_brain(user_text: str) -> str:
-    """Simple brain logic — replace with real planner later."""
+    """Simple brain logic — replace with your real planner."""
     t = user_text.lower()
     if "hello" in t or "hi" in t:
         return "Hello! I'm your Brain body. I can see your screen, move your mouse, run commands, and speak to you."

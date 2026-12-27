@@ -5,6 +5,8 @@
 Persistent process: stays alive, handles speak/listen/status over stdin/stdout.
 Every response carries an `ack` field echoing the command id for client sync.
 
+No GUI dependencies — pure audio I/O. Reliable, no crashes.
+
 Acknowledgments:
   - TTS:  Piper (rhasspy/piper) — MIT
           pyttsx3 (madmaze/pyttsx3) — MIT (zero-install fallback)
@@ -189,106 +191,14 @@ def _speak_espeak(text: str, lang: str) -> Dict[str, Any]:
     return {"ok": True, "cmd": "speak", "captions": text, "voice": "espeak-ng", "backend": "espeak-ng"}
 
 
-class MicWindow:
-    """Small always-on-top overlay window showing mic is active."""
-
-    def __init__(self):
-        self._root = None
-        self._caption_label = None
-        self._stop = False
-
-    def show(self):
-        if self._root is not None:
-            return
-        self._stop = False
-        t = threading.Thread(target=self._run, daemon=True)
-        t.start()
-
-    def _run(self):
-        try:
-            import tkinter as tk  # type: ignore
-        except Exception:
-            return
-
-        root = tk.Tk()
-        self._root = root
-        root.title("Nexus Mic")
-        root.overrideredirect(True)
-        root.attributes("-topmost", True)
-        root.configure(bg="#1a1a1a")
-
-        screen_w = root.winfo_screenwidth()
-        screen_h = root.winfo_screenheight()
-        w, h = 260, 120
-        x = screen_w - w - 20
-        y = screen_h - h - 60
-        root.geometry(f"{w}x{h}+{x}+{y}")
-
-        title = tk.Label(root, text="MIC ACTIVE", bg="#ff3b30", fg="white",
-                         font=("Segoe UI", 11, "bold"), pady=6)
-        title.pack(fill="x")
-
-        self._dot = tk.Label(root, text="●", bg="#1a1a1a", fg="#ff3b30", font=("Segoe UI", 20))
-        self._dot.pack(pady=(4, 2))
-
-        self._caption_label = tk.Label(
-            root, text="Listening…", bg="#1a1a1a", fg="#cccccc",
-            font=("Segoe UI", 10), wraplength=240, justify="left"
-        )
-        self._caption_label.pack(padx=10, pady=(0, 8), fill="both", expand=True)
-
-        def pulse():
-            if self._stop:
-                return
-            cur = self._dot.cget("fg")
-            self._dot.config(fg="#ff3b30" if cur == "#1a1a1a" else "#1a1a1a")
-            root.after(400, pulse)
-
-        def close_loop():
-            if self._stop:
-                try:
-                    root.destroy()
-                except Exception:
-                    pass
-                return
-            root.after(100, close_loop)
-
-        root.after(400, pulse)
-        root.after(100, close_loop)
-        try:
-            root.mainloop()
-        except Exception:
-            pass
-        self._root = None
-
-    def set_caption(self, text: str):
-        if self._caption_label is not None:
-            try:
-                self._caption_label.config(text=text)
-            except Exception:
-                pass
-
-    def hide(self):
-        self._stop = True
-        if self._root is not None:
-            try:
-                self._root.after(0, self._root.destroy)
-            except Exception:
-                pass
-        self._root = None
-
-
-_mic_window = MicWindow()
-
-
 def cmd_listen(args: Dict[str, Any]) -> None:
     """
     Continuous listen.
     Streams captions as they are transcribed.
-    Stops only when silence exceeds silence_ms OR stop command received.
+    Stops when silence exceeds silence_ms.
     """
     lang = args.get("lang", "auto")
-    silence_ms = args.get("silence_ms", 3000)  # stop after 3s of silence
+    silence_ms = args.get("silence_ms", 3000)
 
     try:
         model = ensure_whisper()
@@ -314,8 +224,6 @@ def cmd_listen(args: Dict[str, Any]) -> None:
         stream_in = p.open(format=FORMAT, channels=CHANNELS, rate=RATE,
                            input=True, frames_per_buffer=CHUNK)
 
-        _mic_window.show()
-
         log({"type": "status", "cmd": "listen", "message": "streaming started",
              "lang": lang, "silence_ms": silence_ms})
 
@@ -330,7 +238,7 @@ def cmd_listen(args: Dict[str, Any]) -> None:
                 break
             buffer += data
 
-            if len(buffer) >= RATE * 1:  # 1-second chunks
+            if len(buffer) >= RATE * 1:
                 audio_bytes = buffer
                 buffer = b""
 
@@ -341,7 +249,6 @@ def cmd_listen(args: Dict[str, Any]) -> None:
                 now = time.time()
 
                 if rms > 0.005:
-                    # Speech detected
                     last_speech_time = now
 
                     segments, info = model.transcribe(
@@ -362,9 +269,7 @@ def cmd_listen(args: Dict[str, Any]) -> None:
                             "start": seg.start,
                             "end": seg.end,
                         })
-                        _mic_window.set_caption(text)
 
-                # Stop if silence exceeded
                 if (now - last_speech_time) * 1000 > silence_ms:
                     log({
                         "type": "status",
@@ -377,7 +282,6 @@ def cmd_listen(args: Dict[str, Any]) -> None:
     except Exception as e:
         log({"type": "error", "cmd": "listen", "error": str(e)})
     finally:
-        _mic_window.hide()
         if stream_in:
             try:
                 stream_in.stop_stream()
