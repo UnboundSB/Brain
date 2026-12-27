@@ -25,6 +25,7 @@ import os
 import sys
 import subprocess
 import tempfile
+import threading
 from typing import Optional, Dict, Any, List
 
 # Paths relative to this file
@@ -211,9 +212,104 @@ def _speak_espeak(text: str, lang: str) -> Dict[str, Any]:
     return {"ok": True, "cmd": "speak", "captions": text, "voice": "espeak-ng", "backend": "espeak-ng"}
 
 
+class MicWindow:
+    """Small always-on-top overlay window that shows mic is active."""
+
+    def __init__(self):
+        self._root = None
+        self._label = None
+        self._caption_label = None
+        self._thread = None
+        self._stop = False
+
+    def show(self):
+        if self._root is not None:
+            return
+        self._stop = False
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        try:
+            import tkinter as tk  # type: ignore
+        except Exception:
+            return
+
+        root = tk.Tk()
+        self._root = root
+        root.title("Nexus Mic")
+        root.overrideredirect(True)  # no window decorations
+        root.attributes("-topmost", True)  # always on top
+        root.configure(bg="#1a1a1a")
+
+        # Position: bottom-right corner of screen
+        screen_w = root.winfo_screenwidth()
+        screen_h = root.winfo_screenheight()
+        w, h = 260, 120
+        x = screen_w - w - 20
+        y = screen_h - h - 60
+        root.geometry(f"{w}x{h}+{x}+{y}")
+
+        # Title bar
+        title = tk.Label(
+            root, text="MIC ACTIVE", bg="#ff3b30", fg="white",
+            font=("Segoe UI", 11, "bold"), pady=6
+        )
+        title.pack(fill="x")
+
+        # Recording indicator (pulsing dot)
+        self._dot = tk.Label(root, text="●", bg="#1a1a1a", fg="#ff3b30", font=("Segoe UI", 20))
+        self._dot.pack(pady=(4, 2))
+
+        # Caption area
+        self._caption_label = tk.Label(
+            root, text="Listening…", bg="#1a1a1a", fg="#cccccc",
+            font=("Segoe UI", 10), wraplength=240, justify="left"
+        )
+        self._caption_label.pack(padx=10, pady=(0, 8), fill="both", expand=True)
+
+        def pulse():
+            if self._stop:
+                return
+            current = self._dot.cget("fg")
+            self._dot.config(fg="#ff3b30" if current == "#1a1a1a" else "#1a1a1a")
+            root.after(400, pulse)
+
+        root.after(400, pulse)
+
+        def close_loop():
+            if self._stop:
+                root.destroy()
+                return
+            root.after(100, close_loop)
+
+        root.after(100, close_loop)
+        root.mainloop()
+        self._root = None
+
+    def set_caption(self, text: str):
+        if self._caption_label is not None:
+            try:
+                self._caption_label.config(text=text)
+            except Exception:
+                pass
+
+    def hide(self):
+        self._stop = True
+        if self._root is not None:
+            try:
+                self._root.after(0, self._root.destroy)
+            except Exception:
+                pass
+        self._root = None
+
+
+_mic_window = MicWindow()
+
+
 def cmd_listen(args: Dict[str, Any]) -> None:
     lang = args.get("lang", "auto")
-    stream = args.get("stream", True)
+    duration_ms = args.get("durationMs", 5000)
 
     try:
         model = ensure_whisper()
@@ -235,11 +331,17 @@ def cmd_listen(args: Dict[str, Any]) -> None:
     p = pyaudio.PyAudio()
     stream_in = p.open(format=FORMAT, channels=CHANNELS, rate=RATE, input=True, frames_per_buffer=CHUNK)
 
-    log({"type": "status", "cmd": "listen", "message": "streaming started", "lang": lang, "bundled": os.path.isdir(_CACHE_DIR)})
+    # Show mic overlay window
+    _mic_window.show()
+
+    log({"type": "status", "cmd": "listen", "message": "streaming started", "lang": lang, "bundled": os.path.isdir(_CACHE_DIR), "durationMs": duration_ms})
+
+    import time
+    start_time = time.time()
 
     try:
         buffer = b""
-        while True:
+        while (time.time() - start_time) * 1000 < duration_ms:
             data = stream_in.read(CHUNK, exception_on_overflow=False)
             buffer += data
 
@@ -268,11 +370,13 @@ def cmd_listen(args: Dict[str, Any]) -> None:
                         "start": seg.start,
                         "end": seg.end,
                     })
+                    _mic_window.set_caption(text)
     except KeyboardInterrupt:
         pass
     except Exception as e:
         log({"type": "error", "cmd": "listen", "error": str(e)})
     finally:
+        _mic_window.hide()
         stream_in.stop_stream()
         stream_in.close()
         p.terminate()
