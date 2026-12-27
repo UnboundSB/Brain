@@ -1,0 +1,12 @@
+{
+  "name": "@nexus/node",
+  "version": "0.1.0",
+  "description": "Nexus agent node — runs on each computer, exposes shell/files/computer/git to agents",
+  "main": "./src/index.js",
+  "types": "./src/index.ts",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/cli.js", "cli": "node src/cli.js" },
+  "dependencies": { "ws": "^8.18.0", "uuid": "^11.1.0" },
+  "devDependencies": { "@types/ws": "^8.5.14", "@types/uuid": "^10.0.0" }
+}

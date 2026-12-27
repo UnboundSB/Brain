@@ -1,0 +1,12 @@
+{
+  "name": "@nexus/mcp",
+  "version": "0.1.0",
+  "description": "Nexus MCP server — bridges any MCP client to Nexus agent nodes",
+  "main": "./src/index.js",
+  "types": "./src/index.ts",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node src/index.js" },
+  "dependencies": { "ws": "^8.18.0", "uuid": "^11.1.0" },
+  "devDependencies": { "@types/ws": "^8.5.14", "@types/uuid": "^10.0.0" }
+}

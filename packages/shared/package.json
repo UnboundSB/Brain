@@ -1,0 +1,9 @@
+{
+  "name": "@nexus/shared",
+  "version": "0.1.0",
+  "description": "Nexus shared protocol frames and crypto helpers",
+  "main": "./src/index.js",
+  "types": "./src/index.ts",
+  "private": true,
+  "type": "module"
+}

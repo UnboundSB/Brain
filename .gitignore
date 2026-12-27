@@ -1,0 +1,11 @@
+node_modules/
+dist/
+logs/
+*.log
+.agent
+__pycache__/
+*.pyc
+*.env
+nexus.config.json
+.DS_Store
+Thumbs.db
