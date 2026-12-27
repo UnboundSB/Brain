@@ -282,8 +282,13 @@ _mic_window = MicWindow()
 
 
 def cmd_listen(args: Dict[str, Any]) -> None:
+    """
+    Continuous listen.
+    Streams captions as they are transcribed.
+    Stops only when silence exceeds silence_ms OR stop command received.
+    """
     lang = args.get("lang", "auto")
-    duration_ms = args.get("durationMs", 5000)
+    silence_ms = args.get("silence_ms", 3000)  # stop after 3s of silence
 
     try:
         model = ensure_whisper()
@@ -312,19 +317,20 @@ def cmd_listen(args: Dict[str, Any]) -> None:
         _mic_window.show()
 
         log({"type": "status", "cmd": "listen", "message": "streaming started",
-             "lang": lang, "durationMs": duration_ms})
+             "lang": lang, "silence_ms": silence_ms})
 
         start_time = time.time()
         buffer = b""
+        last_speech_time = time.time()
 
-        while (time.time() - start_time) * 1000 < duration_ms:
+        while True:
             try:
                 data = stream_in.read(CHUNK, exception_on_overflow=False)
             except Exception:
                 break
             buffer += data
 
-            if len(buffer) >= RATE * 1:
+            if len(buffer) >= RATE * 1:  # 1-second chunks
                 audio_bytes = buffer
                 buffer = b""
 
@@ -332,28 +338,41 @@ def cmd_listen(args: Dict[str, Any]) -> None:
                 audio_np = np.frombuffer(audio_bytes, dtype=np.int16).astype(np.float32) / 32768.0
 
                 rms = np.sqrt(np.mean(audio_np ** 2))
-                if rms < 0.005:
-                    continue
+                now = time.time()
 
-                segments, info = model.transcribe(
-                    audio_np,
-                    language=None if lang == "auto" else lang,
-                    beam_size=1,
-                    vad_filter=False,
-                )
-                for seg in segments:
-                    text = seg.text.strip()
-                    if not text:
-                        continue
+                if rms > 0.005:
+                    # Speech detected
+                    last_speech_time = now
+
+                    segments, info = model.transcribe(
+                        audio_np,
+                        language=None if lang == "auto" else lang,
+                        beam_size=1,
+                        vad_filter=False,
+                    )
+                    for seg in segments:
+                        text = seg.text.strip()
+                        if not text:
+                            continue
+                        log({
+                            "type": "caption",
+                            "text": text,
+                            "final": False,
+                            "lang": info.language,
+                            "start": seg.start,
+                            "end": seg.end,
+                        })
+                        _mic_window.set_caption(text)
+
+                # Stop if silence exceeded
+                if (now - last_speech_time) * 1000 > silence_ms:
                     log({
-                        "type": "caption",
-                        "text": text,
-                        "final": False,
-                        "lang": info.language,
-                        "start": seg.start,
-                        "end": seg.end,
+                        "type": "status",
+                        "cmd": "listen",
+                        "message": "silence exceeded",
+                        "silence_ms": silence_ms,
                     })
-                    _mic_window.set_caption(text)
+                    break
 
     except Exception as e:
         log({"type": "error", "cmd": "listen", "error": str(e)})

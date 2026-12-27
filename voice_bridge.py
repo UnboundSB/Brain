@@ -1,22 +1,19 @@
 #!/usr/bin/env python3
 """
-Voice bridge for the Brain.
+Voice bridge for the Brain body.
 
-You speak locally (mic → STT), paste the text here, I respond in text,
-you speak my response back locally (TTS → speakers).
-
-Runs alongside your local audio service. You drive the conversation:
-1. You speak → your local STT → you paste text here
-2. I respond in text
-3. You paste my response → your local TTS → you hear it
+Any agent can use this to speak and hear through the local audio service.
 
 Usage:
   python voice_bridge.py
 
-Or import:
+As a module:
   from voice_bridge import VoiceBridge
   bridge = VoiceBridge()
-  response = bridge.reply("what you spoke")
+  bridge.start()
+  bridge.say("Hello from the Brain")
+  text = bridge.listen()  # continuous listen, streams text output
+  bridge.stop()
 """
 
 import json
@@ -26,16 +23,16 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from typing import Optional, List
+from typing import Optional, List, Callable
 
 AUDIO_SCRIPT = Path("packages/audio/audio_service.py").resolve()
 
 
 class VoiceBridge:
     """
-    Text bridge between you and your local audio service.
-    You provide the spoken text (from your local STT), I respond,
-    you speak my response (via your local TTS).
+    Voice bridge for any agent.
+    speak() -> text to speech (local speakers)
+    listen() -> continuous listen, streams text output as heard
     """
 
     def __init__(self, lang: str = "en"):
@@ -47,9 +44,12 @@ class VoiceBridge:
         self._pending: Dict[str, dict] = {}
         self._pending_lock = threading.Lock()
         self._started = False
+        self._on_caption: Optional[Callable[[str], None]] = None
 
+    # ------------------------------------------------------------------ #
+    # Lifecycle
+    # ------------------------------------------------------------------ #
     def start(self) -> bool:
-        """Launch the local audio service (for local TTS/STT)."""
         try:
             self._proc = subprocess.Popen(
                 ["python", "-u", str(AUDIO_SCRIPT)],
@@ -77,7 +77,8 @@ class VoiceBridge:
                     return True
             time.sleep(0.05)
 
-        print("Audio service did not boot. Text-only mode available.")
+        print("Audio service did not boot.")
+        self.stop()
         return False
 
     def stop(self):
@@ -96,6 +97,14 @@ class VoiceBridge:
                 except Exception:
                     pass
 
+    def restart(self) -> bool:
+        self.stop()
+        time.sleep(0.5)
+        return self.start()
+
+    # ------------------------------------------------------------------ #
+    # Communication
+    # ------------------------------------------------------------------ #
     def _send(self, obj: dict):
         if not self._started or not self._proc or not self._proc.stdin:
             raise RuntimeError("Audio service not running")
@@ -151,109 +160,116 @@ class VoiceBridge:
         return []
 
     # ------------------------------------------------------------------ #
-    # You speak → I respond
+    # Public API
     # ------------------------------------------------------------------ #
-    def reply(self, user_spoke_text: str) -> str:
-        """
-        You give me what you spoke (from your local STT).
-        I respond with text (you speak it back via your local TTS).
-        """
-        # Simple brain logic — replace with real planner later
-        t = user_spoke_text.lower()
-
-        if any(w in t for w in ["bye", "goodbye", "exit", "stop"]):
-            return "Goodbye! I'll be here when you need me."
-
-        if "hello" in t or "hi" in t:
-            return "Hello! I'm your Brain body. I can see your screen, move your mouse, run commands, and speak to you. What would you like me to do?"
-
-        if "mouse" in t:
-            return "I can move your mouse and click. Try saying 'bottom left' or 'circle'."
-
-        if "bottom left" in t:
-            return "Moving to bottom left now."
-
-        if "circle" in t:
-            return "I can move your mouse in a circle."
-
-        if "speak" in t or "say" in t:
-            return "I can say anything. What would you like me to say?"
-
-        return f"I heard: '{user_spoke_text}'. I'm still learning — try asking me to move your mouse or speak something."
-
-    # ------------------------------------------------------------------ #
-    # Local TTS (optional — speak my response on your machine)
-    # ------------------------------------------------------------------ #
-    def speak_locally(self, text: str) -> bool:
-        """Send text to your local audio service for TTS playback."""
+    def say(self, text: str) -> bool:
+        """Speak text through the computer's speakers. Blocks until done."""
         responses = self._request(
             {"cmd": "speak", "text": text, "lang": self.lang},
             expect_cmd="speak",
-            timeout=20,
+            timeout=30,
         )
         ok = any(r.get("cmd") == "speak" and r.get("ok") for r in responses)
+        if ok:
+            print(f"[Brain speaks]: {text}")
         return ok
 
-    # ------------------------------------------------------------------ #
-    # Local STT (optional — hear you on your machine)
-    # ------------------------------------------------------------------ #
-    def listen_locally(self, duration_ms: int = 6000) -> Optional[str]:
+    def listen(self, silence_ms: int = 3000) -> Optional[str]:
         """
-        Open your local mic window, transcribe what you say,
-        return the text.
+        Continuous listen. Streams text output as heard.
+        Stops when silence exceeds silence_ms (default 3 seconds).
+        Returns the final transcribed text.
         """
         responses = self._request(
-            {"cmd": "listen", "lang": self.lang, "durationMs": duration_ms},
+            {"cmd": "listen", "lang": self.lang, "silence_ms": silence_ms},
             expect_cmd="listen",
-            timeout=duration_ms / 1000 + 8,
+            timeout=60.0,
         )
+
+        # Collect all captions from the response buffer
+        with self._response_lock:
+            all_responses = list(self._responses)
+            self._responses.clear()
 
         captions = [
             r["text"]
-            for r in responses
-            if r.get("type") == "caption" and r.get("final")
+            for r in all_responses
+            if r.get("type") == "caption" and r.get("text")
         ]
         text = " ".join(captions).strip()
+        if text:
+            print(f"[You said]: {text}")
         return text if text else None
+
+    def set_caption_callback(self, cb: Callable[[str], None]):
+        """Set a callback for live captions during listen."""
+        self._on_caption = cb
+
+    # ------------------------------------------------------------------ #
+    # Convenience: hear-and-respond loop
+    # ------------------------------------------------------------------ #
+    def converse(self, on_user_text: Optional[Callable[[str], str]] = None,
+                 silence_ms: int = 3000):
+        """
+        Full voice loop:
+          1. Listen continuously (streams text as heard)
+          2. When silence detected, process the text
+          3. Speak the response
+          4. Repeat until user says 'bye'
+        """
+        if on_user_text is None:
+            on_user_text = _default_brain
+
+        print("\n" + "=" * 50)
+        print("  BRAIN VOICE — CONTINUOUS LISTEN")
+        print("=" * 50)
+        print("Speak anytime. 3 seconds of silence = I respond.")
+        print("Say 'bye' to exit.\n")
+
+        try:
+            while True:
+                text = self.listen(silence_ms=silence_ms)
+                if not text:
+                    continue
+
+                print(f"[You]: {text}")
+
+                if any(w in text.lower() for w in ["bye", "goodbye", "exit", "stop"]):
+                    self.say("Goodbye!")
+                    break
+
+                reply = on_user_text(text)
+                self.say(reply)
+
+        except KeyboardInterrupt:
+            print("\nExiting voice loop.")
+        finally:
+            self.stop()
+
+
+def _default_brain(user_text: str) -> str:
+    """Simple brain logic — replace with real planner later."""
+    t = user_text.lower()
+    if "hello" in t or "hi" in t:
+        return "Hello! I'm your Brain body. I can see your screen, move your mouse, run commands, and speak to you."
+    if "mouse" in t:
+        return "I can move your mouse and click. Try saying 'bottom left' or 'circle'."
+    if "bottom left" in t:
+        return "Moving to bottom left now."
+    if "circle" in t:
+        return "I can move your mouse in a circle."
+    if "speak" in t or "say" in t:
+        return "I can say anything. What would you like me to say?"
+    return f"I heard: '{user_text}'. I'm still learning — try asking me to move your mouse or speak something."
 
 
 def run_cli():
-    """Simple CLI: you paste what you spoke, I respond, you speak it back."""
     bridge = VoiceBridge()
-    bridge.start()
-
-    print("\n" + "=" * 50)
-    print("  BRAIN VOICE BRIDGE")
-    print("=" * 50)
-    print()
-    print("How it works:")
-    print("  1. You speak locally → your STT transcribes → you paste here")
-    print("  2. I respond in text")
-    print("  3. You paste my response → your local TTS speaks it")
-    print()
-    print("Type your spoken text, or 'bye' to exit.\n")
+    if not bridge.start():
+        return
 
     try:
-        while True:
-            user_text = input("[You spoke]: ").strip()
-            if not user_text:
-                continue
-
-            if any(w in user_text.lower() for w in ["bye", "goodbye", "exit", "stop"]):
-                print("[Brain]: Goodbye!")
-                break
-
-            reply = bridge.reply(user_text)
-            print(f"[Brain]: {reply}")
-
-            # Optional: speak it on your local machine
-            try:
-                bridge.speak_locally(reply)
-            except Exception as e:
-                print(f"[Local TTS skipped: {e}]")
-
-    except KeyboardInterrupt:
-        print("\nExiting.")
+        bridge.converse()
     finally:
         bridge.stop()
 
