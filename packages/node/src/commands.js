@@ -59,6 +59,14 @@ async function dispatch(tool, args, ctx) {
             return computerType(args);
         case 'computer.key':
             return computerKey(args);
+        case 'computer.mouse_move_to':
+            return computerMouseMoveTo(args);
+        case 'computer.mouse_move_by':
+            return computerMouseMoveBy(args);
+        case 'computer.mouse_get_position':
+            return computerMouseGetPosition(args);
+        case 'computer.mouse_drag_path':
+            return computerMouseDragPath(args);
         case 'computer.speak':
             return computerSpeak(args);
         case 'computer.listen':
@@ -295,6 +303,12 @@ function computerClick(args) {
     rj.mouseClick(button, count === 2, x, y);
     return { ok: true, output: { x, y, button, count } };
 }
+function robotjsPosition() {
+    const rj = robotjs();
+    if (!rj)
+        return null;
+    return rj.getMousePos();
+}
 function computerMove(args) {
     const rj = robotjs();
     if (!rj) {
@@ -302,9 +316,100 @@ function computerMove(args) {
     }
     const x = typeof args.x === 'number' ? args.x : 0;
     const y = typeof args.y === 'number' ? args.y : 0;
-    rj.moveMouse(x, y);
-    return { ok: true, output: { x, y } };
+    const steps = typeof args.steps === 'number' && args.steps > 1 ? args.steps : 1;
+    const durationMs = typeof args.durationMs === 'number' ? args.durationMs : 0;
+    if (steps <= 1 || durationMs <= 0) {
+        rj.moveMouse(x, y);
+        return { ok: true, output: { x, y, steps: 1, smooth: false } };
+    }
+    const start = rj.getMousePos();
+    const dx = (x - start.x) / steps;
+    const dy = (y - start.y) / steps;
+    const delay = durationMs / steps;
+    for (let i = 1; i <= steps; i++) {
+        rj.moveMouse(start.x + dx * i, start.y + dy * i);
+        if (delay > 0 && i < steps) {
+            const startTime = Date.now();
+            while (Date.now() - startTime < delay) {
+                // busy wait for smooth movement
+            }
+        }
+    }
+    return { ok: true, output: { x, y, steps, smooth: true, durationMs } };
 }
+/* ---------------- mouse utility ---------------- */
+function computerMouseMoveTo(args) {
+    return computerMove(args);
+}
+function computerMouseMoveBy(args) {
+    const rj = robotjs();
+    if (!rj) {
+        return { ok: false, error: 'robotjs not installed (npm install robotjs)' };
+    }
+    const dx = typeof args.dx === 'number' ? args.dx : 0;
+    const dy = typeof args.dy === 'number' ? args.dy : 0;
+    const steps = typeof args.steps === 'number' && args.steps > 1 ? args.steps : 1;
+    const durationMs = typeof args.durationMs === 'number' ? args.durationMs : 0;
+    const start = rj.getMousePos();
+    const targetX = start.x + dx;
+    const targetY = start.y + dy;
+    if (steps <= 1 || durationMs <= 0) {
+        rj.moveMouse(targetX, targetY);
+        return { ok: true, output: { from: start, to: { x: targetX, y: targetY }, dx, dy, steps: 1, smooth: false } };
+    }
+    const stepX = dx / steps;
+    const stepY = dy / steps;
+    const delay = durationMs / steps;
+    for (let i = 1; i <= steps; i++) {
+        rj.moveMouse(start.x + stepX * i, start.y + stepY * i);
+        if (delay > 0 && i < steps) {
+            const startTime = Date.now();
+            while (Date.now() - startTime < delay) {
+                // busy wait
+            }
+        }
+    }
+    return { ok: true, output: { from: start, to: { x: targetX, y: targetY }, dx, dy, steps, smooth: true, durationMs } };
+}
+function computerMouseGetPosition(args) {
+    const rj = robotjs();
+    if (!rj) {
+        return { ok: false, error: 'robotjs not installed (npm install robotjs)' };
+    }
+    const pos = rj.getMousePos();
+    return { ok: true, output: { x: pos.x, y: pos.y } };
+}
+function computerMouseDragPath(args) {
+    const rj = robotjs();
+    if (!rj) {
+        return { ok: false, error: 'robotjs not installed (npm install robotjs)' };
+    }
+    const points = Array.isArray(args.points) ? args.points : [];
+    const button = typeof args.button === 'string' ? args.button : 'left';
+    const durationMs = typeof args.durationMs === 'number' ? args.durationMs : 0;
+    if (!points.length) {
+        return { ok: false, error: 'points is required' };
+    }
+    const start = rj.getMousePos();
+    rj.moveMouse(start.x, start.y);
+    rj.mouseToggle('down', button);
+    let prev = start;
+    for (const pt of points) {
+        const x = typeof pt.x === 'number' ? pt.x : prev.x;
+        const y = typeof pt.y === 'number' ? pt.y : prev.y;
+        rj.moveMouse(x, y);
+        prev = { x, y };
+        if (durationMs > 0) {
+            const startTime = Date.now();
+            while (Date.now() - startTime < durationMs / points.length) {
+                // busy wait
+            }
+        }
+    }
+    rj.mouseToggle('up', button);
+    return { ok: true, output: { start, points: points.length, button, end: prev } };
+}
+/* ---------------- audio.* (Python sidecar) ---------------- */
 function computerDrag(args) {
     const rj = robotjs();
     if (!rj) {

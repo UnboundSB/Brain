@@ -9,6 +9,7 @@ export const READ_ONLY_TOOLS = [
     'file.read',
     'file.list',
     'computer.screenshot',
+    'computer.mouse_get_position',
     'git.status',
 ];
 /** Patterns that are never allowed to execute, in any safety mode. */

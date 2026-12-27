@@ -94,6 +94,10 @@ export type ToolName =
   | 'computer.key'
   | 'computer.speak'
   | 'computer.listen'
+  | 'computer.mouse_move_to'
+  | 'computer.mouse_move_by'
+  | 'computer.mouse_get_position'
+  | 'computer.mouse_drag_path'
   | 'git.status'
   | 'git.pull'
   | 'git.commit';
@@ -103,6 +107,7 @@ export const READ_ONLY_TOOLS: ToolName[] = [
   'file.read',
   'file.list',
   'computer.screenshot',
+  'computer.mouse_get_position',
   'git.status',
 ];
 

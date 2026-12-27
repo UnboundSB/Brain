@@ -62,7 +62,7 @@ export interface ErrorFrame {
     message: string;
 }
 export type Frame = HelloFrame | JoinFrame | CmdFrame | CmdResultFrame | PingFrame | PongFrame | ErrorFrame;
-export type ToolName = 'system.info' | 'shell.exec' | 'file.read' | 'file.write' | 'file.list' | 'computer.screenshot' | 'computer.click' | 'computer.move' | 'computer.drag' | 'computer.scroll' | 'computer.type' | 'computer.key' | 'computer.speak' | 'computer.listen' | 'git.status' | 'git.pull' | 'git.commit';
+export type ToolName = 'system.info' | 'shell.exec' | 'file.read' | 'file.write' | 'file.list' | 'computer.screenshot' | 'computer.click' | 'computer.move' | 'computer.drag' | 'computer.scroll' | 'computer.type' | 'computer.key' | 'computer.speak' | 'computer.listen' | 'computer.mouse_move_to' | 'computer.mouse_move_by' | 'computer.mouse_get_position' | 'computer.mouse_drag_path' | 'git.status' | 'git.pull' | 'git.commit';
 export declare const READ_ONLY_TOOLS: ToolName[];
 /** Patterns that are never allowed to execute, in any safety mode. */
 export declare const HARD_DENY_SHELL: RegExp[];
