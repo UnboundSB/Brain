@@ -65,16 +65,6 @@ async function main() {
         console.log(JSON.stringify(result, null, 2));
         return;
     }
-    const client = new RelayClient(merged.relayUrl, {
-        onFrame: (frame) => {
-            if (frame.type === 'cmd') {
-                void handleCmd(client, merged, path.dirname(configPath), frame);
-            }
-        },
-    });
-    console.error(`nexus-node connecting to ${merged.relayUrl} room=${merged.room} nodeId=${merged.nodeId}`);
-    await client.connect();
-    console.error(`nexus-node websocket connected`);
     const hello = {
         type: 'hello',
         nodeId: merged.nodeId,
@@ -88,12 +78,46 @@ async function main() {
         mode: merged.mode,
         ts: Date.now(),
     };
-    client.send(hello);
-    console.error(`nexus-node registered: nodeId=${merged.nodeId} name=${merged.name} mode=${merged.mode}`);
+    let reconnectTimer;
+    let shuttingDown = false;
+    const client = new RelayClient(merged.relayUrl, {
+        onFrame: (frame) => {
+            if (frame.type === 'cmd') {
+                void handleCmd(client, merged, path.dirname(configPath), frame);
+            }
+        },
+        onClose: () => scheduleReconnect(),
+    });
+    function scheduleReconnect() {
+        if (shuttingDown || reconnectTimer)
+            return;
+        reconnectTimer = setTimeout(() => {
+            reconnectTimer = undefined;
+            void connectLoop();
+        }, 2000);
+    }
+    async function connectLoop() {
+        console.error(`nexus-node connecting to ${merged.relayUrl} room=${merged.room} nodeId=${merged.nodeId}`);
+        try {
+            await client.connect();
+        }
+        catch (err) {
+            console.error('nexus-node connect failed:', err);
+            scheduleReconnect();
+            return;
+        }
+        console.error(`nexus-node websocket connected`);
+        client.send({ ...hello, ts: Date.now() });
+        console.error(`nexus-node registered: nodeId=${merged.nodeId} name=${merged.name} mode=${merged.mode}`);
+    }
     process.on('SIGINT', () => {
+        shuttingDown = true;
+        if (reconnectTimer)
+            clearTimeout(reconnectTimer);
         client.close();
         process.exit(0);
     });
+    await connectLoop();
 }
 async function handleCmd(client, config, configDir, frame) {
     const tool = frame.tool;

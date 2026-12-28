@@ -19,6 +19,7 @@ export class RelayClient {
   private ws?: WebSocket;
   private pending = new Map<string, { resolve: (value: Frame) => void; reject: (err: Error) => void }>();
   private handlers: Array<(frame: Frame) => void> = [];
+  private closeHandlers: Array<() => void> = [];
   private connectResolve?: (value: void) => void;
   private connectReject?: (err: Error) => void;
   private pingTimer?: NodeJS.Timeout;
@@ -28,7 +29,7 @@ export class RelayClient {
     this.url = url;
     if (events.onFrame) this.handlers.push(events.onFrame);
     if (events.onOpen) this.handlers.push(() => events.onOpen!());
-    if (events.onClose) this.handlers.push(() => events.onClose!());
+    if (events.onClose) this.closeHandlers.push(events.onClose);
   }
 
   connect(timeoutMs = 15000): Promise<void> {
@@ -73,9 +74,7 @@ export class RelayClient {
           entry.reject(new Error('connection closed'));
         }
         this.pending.clear();
-        for (const h of this.handlers) {
-          if ((h as any).onClose) (h as any).onClose();
-        }
+        for (const h of this.closeHandlers) h();
       });
 
       setTimeout(() => {
@@ -84,6 +83,10 @@ export class RelayClient {
         }
       }, timeoutMs);
     });
+  }
+
+  isOpen(): boolean {
+    return !!this.ws && this.ws.readyState === WebSocket.OPEN;
   }
 
   send(frame: Frame): boolean {
@@ -111,7 +114,11 @@ export class RelayClient {
           reject(err);
         },
       });
-      this.send(frame);
+      if (!this.send(frame)) {
+        clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new Error('not connected to relay'));
+      }
     });
   }
 

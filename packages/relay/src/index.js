@@ -99,6 +99,10 @@ function main() {
             const f = frame;
             const type = f.type;
             const room = peer.room;
+            if (type === 'ping') {
+                ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+                return;
+            }
             if (type === 'cmd') {
                 const targetNode = typeof f.nodeId === 'string' ? f.nodeId : peer.nodeId;
                 if (!targetNode) {

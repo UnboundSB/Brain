@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Live voice bridge - manages audio service as subprocess.
-You speak -> I transcribe -> I respond -> I speak back.
+Live voice bridge — simple, reliable.
+Starts audio service as subprocess, speaks and listens.
 """
 
 import json
@@ -9,9 +9,7 @@ import subprocess
 import threading
 import time
 import uuid
-import sys
 from pathlib import Path
-from typing import Optional, List
 
 AUDIO_SCRIPT = Path("packages/audio/audio_service.py").resolve()
 
@@ -19,13 +17,14 @@ AUDIO_SCRIPT = Path("packages/audio/audio_service.py").resolve()
 class VoiceLive:
     def __init__(self, lang="en"):
         self.lang = lang
-        self.proc: Optional[subprocess.Popen] = None
-        self.responses: List[dict] = []
+        self.proc = None
+        self.responses = []
         self.lock = threading.Lock()
-        self.reader: Optional[threading.Thread] = None
+        self.reader = None
         self.started = False
 
     def start(self):
+        print("Starting audio service...")
         self.proc = subprocess.Popen(
             ["python", "-u", str(AUDIO_SCRIPT)],
             stdin=subprocess.PIPE,
@@ -36,9 +35,20 @@ class VoiceLive:
         )
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
-        self._wait_for("boot", timeout=10)
-        self.started = True
-        print("Audio service ready.")
+
+        # Wait for boot
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            time.sleep(0.1)
+            with self.lock:
+                for r in self.responses:
+                    if r.get("type") == "status" and r.get("cmd") == "boot":
+                        self.started = True
+                        print("Audio service ready.")
+                        return True
+        print("FAIL: Audio service did not boot.")
+        self.stop()
+        return False
 
     def _read(self):
         for line in self.proc.stdout:
@@ -57,18 +67,6 @@ class VoiceLive:
         self.proc.stdin.flush()
         return cmd["id"]
 
-    def _wait_for(self, cmd_name, timeout=30):
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            time.sleep(0.1)
-            with self.lock:
-                for r in self.responses:
-                    if r.get("cmd") == cmd_name and r.get("type") == "status":
-                        return r
-            if self.proc.poll() is not None:
-                break
-        return None
-
     def _wait_for_ack(self, cmd_id, timeout=30):
         deadline = time.time() + timeout
         while time.time() < deadline:
@@ -78,7 +76,8 @@ class VoiceLive:
                     if r.get("ack") == cmd_id:
                         return r
             if self.proc.poll() is not None:
-                break
+                print("Process died.")
+                return None
         return None
 
     def speak(self, text):
@@ -102,6 +101,7 @@ class VoiceLive:
                         captions.append(r.get("text", ""))
                         print(f"  > {r.get('text')}")
             if self.proc.poll() is not None:
+                print("Process died.")
                 break
         return " ".join(captions)
 
@@ -120,11 +120,14 @@ class VoiceLive:
 
 def main():
     v = VoiceLive()
-    v.start()
+    if not v.start():
+        return
 
-    v.speak("Voice system online. I'm listening. Speak now.")
+    print("\nVoice chat ready. Speak when the mic opens.")
 
     try:
+        v.speak("Voice system online. I'm listening.")
+
         while True:
             print("\n--- Listening (speak now, 3s silence to stop) ---")
             text = v.listen(silence_ms=3000)

@@ -15,12 +15,14 @@ export declare class RelayClient {
     private ws?;
     private pending;
     private handlers;
+    private closeHandlers;
     private connectResolve?;
     private connectReject?;
     private pingTimer?;
     private pongReceived;
     constructor(url: string, events?: TransportEvents);
     connect(timeoutMs?: number): Promise<void>;
+    isOpen(): boolean;
     send(frame: Frame): boolean;
     /** Send a command and wait for the matching result. */
     request(frame: CmdFrame, timeoutMs?: number): Promise<CmdResultFrame>;

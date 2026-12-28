@@ -11,6 +11,7 @@ export class RelayClient {
     ws;
     pending = new Map();
     handlers = [];
+    closeHandlers = [];
     connectResolve;
     connectReject;
     pingTimer;
@@ -22,7 +23,7 @@ export class RelayClient {
         if (events.onOpen)
             this.handlers.push(() => events.onOpen());
         if (events.onClose)
-            this.handlers.push(() => events.onClose());
+            this.closeHandlers.push(events.onClose);
     }
     connect(timeoutMs = 15000) {
         return new Promise((resolve, reject) => {
@@ -68,10 +69,8 @@ export class RelayClient {
                     entry.reject(new Error('connection closed'));
                 }
                 this.pending.clear();
-                for (const h of this.handlers) {
-                    if (h.onClose)
-                        h.onClose();
-                }
+                for (const h of this.closeHandlers)
+                    h();
             });
             setTimeout(() => {
                 if (!this.ws?.readyState) {
@@ -79,6 +78,9 @@ export class RelayClient {
                 }
             }, timeoutMs);
         });
+    }
+    isOpen() {
+        return !!this.ws && this.ws.readyState === WebSocket.OPEN;
     }
     send(frame) {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN)
@@ -105,7 +107,11 @@ export class RelayClient {
                     reject(err);
                 },
             });
-            this.send(frame);
+            if (!this.send(frame)) {
+                clearTimeout(timer);
+                this.pending.delete(id);
+                reject(new Error('not connected to relay'));
+            }
         });
     }
     close() {

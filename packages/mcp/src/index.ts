@@ -54,8 +54,8 @@ const TOOLS = [
   { name: 'computer.mouse_move_by', description: 'Move mouse relative by dx/dy on the node\u2019s desktop.' },
   { name: 'computer.mouse_get_position', description: 'Get current mouse x/y position on the node\u2019s desktop.' },
   { name: 'computer.mouse_drag_path', description: 'Drag mouse along a path of points on the node\u2019s desktop.' },
-  { name: 'computer.speak', description: 'Speak text aloud through the node\u2019s speakers using local TTS.' },
-  { name: 'computer.listen', description: 'Listen to the microphone and transcribe speech using local STT.' },
+  { name: 'computer.speak', description: 'Speak text aloud through the node\u2019s speakers using local TTS. Blocks until speech finishes.' },
+  { name: 'computer.listen', description: 'Listen to the microphone for one utterance using local STT. The mic opens immediately and shows a live caption bar. It waits up to initialSilenceMs (default 30000) for the first word, keeps listening as long as speech keeps coming, stops after silenceMs (default 3000) of quiet following speech, and returns the transcript plus mic_ready:true confirming the mic was live. durationMs (default 60000) is only a safety ceiling.' },
   { name: 'git.status', description: 'Show git status inside a repo within the node\u2019s roots.' },
 ];
 
@@ -113,9 +113,11 @@ class NexusMcp {
   }
 
   async callNode(tool: ToolName, nodeId: string, args: unknown, timeoutMs = 60000): Promise<CmdResultFrame> {
-    if (!this.client) throw new Error('not connected to relay');
+    if (!this.client || !this.client.isOpen()) {
+      await this.connect();
+    }
     const frame: CmdFrame = { type: 'cmd', id: makeFrameId(), nodeId, tool, args, ts: Date.now() };
-    return this.client.request(frame, timeoutMs);
+    return this.client!.request(frame, timeoutMs);
   }
 
   listTools(): unknown[] {
@@ -138,7 +140,13 @@ class NexusMcp {
           ...(t.name === 'computer.mouse_get_position' ? {} : {}),
           ...(t.name === 'computer.mouse_drag_path' ? { points: { type: 'array', items: { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' } }, required: ['x', 'y'] } }, button: { type: 'string' }, durationMs: { type: 'number' } } : {}),
           ...(t.name === 'computer.speak' ? { text: { type: 'string' }, lang: { type: 'string' }, voice: { type: 'string' } } : {}),
-          ...(t.name === 'computer.listen' ? { lang: { type: 'string' }, durationMs: { type: 'number' } } : {}),
+          ...(t.name === 'computer.listen' ? {
+            lang: { type: 'string', description: 'Language code like "en", or "auto" to detect.' },
+            durationMs: { type: 'number', description: 'Safety ceiling in ms (5000-60000, default 60000). Normally stops much earlier, after silenceMs of quiet.' },
+            silenceMs: { type: 'number', description: 'Silence after speech before stopping and returning, in ms (default 3000).' },
+            initialSilenceMs: { type: 'number', description: 'How long to wait for the first word in ms (default 30000).' },
+            rmsThreshold: { type: 'number', description: 'Speech detection RMS threshold (default 0.008).' },
+          } : {}),
           ...(t.name.startsWith('git.') ? { path: { type: 'string' }, message: { type: 'string' } } : {}),
         },
         required: ['nodeId'],
@@ -155,7 +163,8 @@ class NexusMcp {
     const nodeId = typeof a.nodeId === 'string' ? a.nodeId : '';
     if (!nodeId) throw new Error('nodeId is required');
 
-    const result = await this.callNode(tool, nodeId, a);
+    const callTimeoutMs = tool === 'computer.listen' ? 90000 : 60000;
+    const result = await this.callNode(tool, nodeId, a, callTimeoutMs);
 
     const content: Array<{ type: 'text' | 'image'; text?: string; data?: string; mimeType?: string }> = [];
     if (!result.ok) {
@@ -210,7 +219,7 @@ class NexusMcp {
       switch (method) {
         case 'initialize':
           return jsonRpcResponse(id, {
-            protocolVersion: '2025-06-12',
+            protocolVersion: '2025-06-18',
             capabilities: { tools: {} },
             serverInfo: { name: 'nexus-mcp', version: '0.1.0' },
           });

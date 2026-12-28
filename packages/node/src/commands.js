@@ -9,7 +9,9 @@ import * as child_process from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { fileURLToPath } from 'url';
 import { appendAudit, hashString, safetyVerdict, } from './safety.js';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export async function handleTool(tool, args, ctx) {
     const verdict = safetyVerdict(ctx.config, tool, args, ctx.configDir);
     if (!verdict.allowed) {
@@ -472,51 +474,137 @@ function audioScriptPath() {
     // commands.js is at packages/node/src/; audio_service.py is at packages/audio/
     return path.join(__dirname, '..', '..', 'audio', 'audio_service.py');
 }
-function spawnAudio(cmdObj) {
-    return new Promise((resolve, reject) => {
-        let python;
-        try {
-            python = findPython();
-        }
-        catch (e) {
-            reject(e);
-            return;
-        }
-        const script = audioScriptPath();
-        if (!fs.existsSync(script)) {
-            reject(new Error('audio service not found at ' + script));
-            return;
-        }
-        const child = child_process.spawn(python, [script], {
-            stdio: ['pipe', 'pipe', 'pipe'],
-        });
-        let stdout = '';
-        let stderr = '';
-        child.stdout.on('data', (d) => (stdout += d.toString()));
-        child.stderr.on('data', (d) => (stderr += d.toString()));
-        const timeout = setTimeout(() => {
+// A single long-lived audio sidecar per node. Keeping it alive means the
+// Whisper model stays warm between `computer.listen` calls and the mic can
+// open immediately instead of waiting for Python/model startup each time.
+let audioProc = null;
+let audioStdoutBuf = '';
+let audioStderrBuf = '';
+let audioActiveJob = null;
+const audioQueue = [];
+let audioSeq = 0;
+function ensureAudioProc() {
+    if (audioProc && audioProc.exitCode === null && !audioProc.killed)
+        return audioProc;
+    const python = findPython();
+    const script = audioScriptPath();
+    if (!fs.existsSync(script))
+        throw new Error('audio service not found at ' + script);
+    audioStdoutBuf = '';
+    audioStderrBuf = '';
+    const child = child_process.spawn(python, ['-u', script], {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        windowsHide: true,
+    });
+    audioProc = child;
+    child.stdout.on('data', (d) => {
+        audioStdoutBuf += d.toString('utf8');
+        let nl;
+        while ((nl = audioStdoutBuf.indexOf('\n')) >= 0) {
+            const line = audioStdoutBuf.slice(0, nl).trim();
+            audioStdoutBuf = audioStdoutBuf.slice(nl + 1);
+            if (!line)
+                continue;
+            let obj;
             try {
-                child.stdin.end();
+                obj = JSON.parse(line);
             }
-            catch { }
+            catch {
+                continue;
+            }
+            const job = audioActiveJob;
+            if (!job)
+                continue;
+            job.lines.push(obj);
+            try {
+                job.onLine?.(obj);
+            }
+            catch {
+                // listener errors must not break the stdout parser
+            }
+            if (obj.type === 'result' && (!obj.ack || obj.ack === job.cmdId)) {
+                finishAudioJob(job);
+            }
+            else if (obj.type === 'error' && obj.ack === job.cmdId) {
+                finishAudioJob(job, new Error(String(obj.error ?? 'audio service error')));
+            }
+        }
+    });
+    child.stderr.on('data', (d) => {
+        audioStderrBuf = (audioStderrBuf + d.toString('utf8')).slice(-4000);
+    });
+    child.on('error', (err) => {
+        if (audioProc === child)
+            audioProc = null;
+        if (audioActiveJob)
+            finishAudioJob(audioActiveJob, err);
+    });
+    child.on('close', (code, signal) => {
+        if (audioProc === child)
+            audioProc = null;
+        if (audioActiveJob) {
+            const detail = audioStderrBuf.trim();
+            const msg = detail
+                ? `audio service exited (${code ?? signal}): ${detail}`
+                : `audio service exited (${code ?? signal})`;
+            finishAudioJob(audioActiveJob, new Error(msg));
+        }
+    });
+    return child;
+}
+function finishAudioJob(job, err) {
+    if (audioActiveJob !== job)
+        return;
+    if (job.timer)
+        clearTimeout(job.timer);
+    audioActiveJob = null;
+    if (err)
+        job.reject(err);
+    else
+        job.resolve(job.lines);
+    setImmediate(pumpAudioQueue);
+}
+function pumpAudioQueue() {
+    if (audioActiveJob || audioQueue.length === 0)
+        return;
+    const job = audioQueue.shift();
+    let child;
+    try {
+        child = ensureAudioProc();
+    }
+    catch (e) {
+        job.reject(e instanceof Error ? e : new Error(String(e)));
+        setImmediate(pumpAudioQueue);
+        return;
+    }
+    audioActiveJob = job;
+    audioSeq += 1;
+    job.cmdId = `audio-${audioSeq}`;
+    job.cmd = { ...job.cmd, id: job.cmdId };
+    job.timer = setTimeout(() => {
+        if (audioActiveJob !== job)
+            return;
+        finishAudioJob(job, new Error('audio service timeout'));
+        try {
             child.kill();
-            reject(new Error('audio service timeout'));
-        }, 30000);
-        child.on('close', () => {
-            clearTimeout(timeout);
-            if (stderr && !stdout.trim()) {
-                reject(new Error(stderr || 'audio service failed'));
-                return;
-            }
-            resolve(stdout);
-        });
-        child.on('error', (e) => {
-            clearTimeout(timeout);
-            reject(e);
-        });
-        const line = JSON.stringify(cmdObj) + '\n';
-        child.stdin.write(line);
-        child.stdin.end();
+        }
+        catch {
+            // ignore
+        }
+        if (audioProc === child)
+            audioProc = null;
+    }, job.timeoutMs);
+    try {
+        child.stdin.write(JSON.stringify(job.cmd) + '\n');
+    }
+    catch (e) {
+        finishAudioJob(job, e instanceof Error ? e : new Error(String(e)));
+    }
+}
+function enqueueAudio(cmdObj, timeoutMs, onLine) {
+    return new Promise((resolve, reject) => {
+        audioQueue.push({ cmd: cmdObj, timeoutMs, lines: [], onLine, resolve, reject });
+        pumpAudioQueue();
     });
 }
 async function computerSpeak(args) {
@@ -526,17 +614,10 @@ async function computerSpeak(args) {
     if (!text)
         return { ok: false, error: 'text is required' };
     try {
-        const stdout = await spawnAudio({ cmd: 'speak', text, lang, voice });
-        const lines = stdout.trim().split('\n').filter(Boolean);
-        for (const line of lines) {
-            try {
-                const obj = JSON.parse(line);
-                if (obj.type === 'result' && obj.cmd === 'speak') {
-                    return { ok: obj.ok, output: obj, error: obj.error };
-                }
-            }
-            catch {
-                // ignore non-JSON lines
+        const lines = await enqueueAudio({ cmd: 'speak', text, lang, voice }, 30000);
+        for (const obj of lines) {
+            if (obj.type === 'result' && obj.cmd === 'speak') {
+                return { ok: obj.ok, output: obj, error: obj.error };
             }
         }
         return { ok: false, error: 'no speak result from audio service' };
@@ -547,25 +628,72 @@ async function computerSpeak(args) {
 }
 async function computerListen(args) {
     const lang = typeof args.lang === 'string' ? args.lang : 'auto';
-    const durationMs = typeof args.durationMs === 'number' ? args.durationMs : 10000;
+    const rawDuration = typeof args.durationMs === 'number' ? args.durationMs
+        : typeof args.duration_ms === 'number' ? args.duration_ms
+            : 60000;
+    // Hard safety ceiling only; listening normally ends after silenceMs of quiet.
+    const durationMs = Math.max(5000, Math.min(60000, rawDuration));
+    const rawSilence = typeof args.silenceMs === 'number' ? args.silenceMs
+        : typeof args.silence_ms === 'number' ? args.silence_ms
+            : 3000;
+    const silenceMs = Math.max(500, Math.min(10000, rawSilence));
+    const rawInitialSilence = typeof args.initialSilenceMs === 'number' ? args.initialSilenceMs
+        : typeof args.initial_silence_ms === 'number' ? args.initial_silence_ms
+            : 30000;
+    const initialSilenceMs = Math.max(3000, Math.min(60000, rawInitialSilence));
+    const rmsThreshold = typeof args.rmsThreshold === 'number' ? args.rmsThreshold
+        : typeof args.rms_threshold === 'number' ? args.rms_threshold
+            : 0.008;
     try {
-        const stdout = await spawnAudio({ cmd: 'listen', lang, stream: true });
-        const captions = [];
-        const lines = stdout.trim().split('\n').filter(Boolean);
-        for (const line of lines) {
-            try {
-                const obj = JSON.parse(line);
-                if (obj.type === 'caption' && typeof obj.text === 'string') {
-                    captions.push(obj.text);
+        const lines = await enqueueAudio({
+            cmd: 'listen',
+            lang,
+            durationMs,
+            silence_ms: silenceMs,
+            initial_silence_ms: initialSilenceMs,
+            rms_threshold: rmsThreshold,
+            stream: true,
+        }, 20000 + durationMs);
+        let micReady = false;
+        let partial = '';
+        let spokenLang = lang;
+        let serviceError;
+        const finals = [];
+        for (const obj of lines) {
+            if (obj.type === 'status' && obj.message === 'mic_ready') {
+                micReady = true;
+            }
+            else if (obj.type === 'caption' && typeof obj.text === 'string') {
+                if (typeof obj.lang === 'string' && obj.lang)
+                    spokenLang = obj.lang;
+                if (obj.final === true) {
+                    finals.push(obj.text);
+                }
+                else {
+                    partial = obj.text;
                 }
             }
-            catch {
-                // ignore non-JSON lines
+            else if (obj.type === 'error' && typeof obj.error === 'string') {
+                serviceError = obj.error;
             }
+        }
+        const text = finals.length > 0 ? finals.join(' ').trim() : partial.trim();
+        const captions = finals.length > 0 ? finals : partial ? [partial] : [];
+        if (serviceError && !micReady) {
+            return { ok: false, error: serviceError };
         }
         return {
             ok: true,
-            output: { captions, text: captions.join(' '), lang },
+            output: {
+                text,
+                captions,
+                final: finals.length > 0,
+                lang: spokenLang,
+                mic_ready: micReady,
+                durationMs,
+                silenceMs,
+                initialSilenceMs,
+            },
         };
     }
     catch (e) {
