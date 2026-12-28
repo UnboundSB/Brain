@@ -1,0 +1,55 @@
+name: deploy_static_site
+description: Build a static site on a Nexus node, verify the build output, and deploy it with a hosting CLI. Defaults to Netlify (npx netlify-cli deploy --prod); override deployCommand for Cloudflare Pages (npx wrangler pages deploy <dir>), Vercel (npx vercel deploy --prod), GitHub Pages (npx gh-pages -d <dir>), S3, and so on.
+version: 0.1.0
+triggers:
+  - deploy site
+  - deploy static site
+  - publish site
+  - ship website
+  - go live
+  - netlify
+  - cloudflare pages
+  - vercel
+  - github pages
+tags:
+  - web
+  - deploy
+  - frontend
+requiredRoots:
+  - siteDir
+  - outputDir
+safetyMode: edit
+example: |
+  skill.run({ id: "deploy_static_site", nodeId: "workstation-1", execute: true, vars: { siteDir: "D:/sites/portfolio", buildCommand: "npm run build", outputDir: "dist" } })
+vars:
+  siteDir:
+    default: "."
+    description: Project directory on the node.
+  buildCommand:
+    default: npm run build
+    description: Command that produces the static output.
+  outputDir:
+    default: dist
+    description: Build output directory, relative to siteDir.
+  deployCommand:
+    default: "npx --yes netlify-cli deploy --prod --dir={{outputDir}}"
+    description: Hosting CLI command, run from siteDir.
+steps:
+  - name: Build the site
+    tool: shell.exec
+    args:
+      command: "{{buildCommand}}"
+      cwd: "{{siteDir}}"
+      timeoutMs: 600000
+  - name: Verify build output
+    tool: shell.exec
+    args:
+      command: >-
+        node -e "console.log(require('fs').readdirSync(process.argv[1]).join(', '))" "{{outputDir}}"
+      cwd: "{{siteDir}}"
+  - name: Deploy
+    tool: shell.exec
+    args:
+      command: "{{deployCommand}}"
+      cwd: "{{siteDir}}"
+      timeoutMs: 600000
