@@ -1,0 +1,31 @@
+name: web.search
+description: Research a question on the web and return a concise, source-backed answer with links and dates. Use when the user asks to search, look something up, check the latest info, compare tools, or research a topic.
+version: 0.1.0
+triggers:
+  - search web
+  - web search
+  - google
+  - look up
+  - research
+  - latest
+  - news
+  - find online
+tags:
+  - research
+  - web
+safetyMode: plan
+example: |
+  skill.run({ id: "web.search", vars: { query: "best GSAP scroll animation libraries 2026", depth: "deep" } })
+vars:
+  query:
+    required: true
+    description: What to search for.
+  depth:
+    default: concise
+    description: "concise (3-5 sources) or deep (8+ sources, compare and cite)"
+steps:
+  - name: Search the web
+    tool: web.search
+    args:
+      query: "{{query}}"
+      depth: "{{depth}}"
