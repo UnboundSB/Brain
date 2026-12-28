@@ -1,0 +1,40 @@
+name: file.read_write
+description: Read or write a text file inside a Nexus node's declared roots. Set mode=read (default) to read a file, or mode=write with content to create or overwrite it (edit-mode nodes keep a .nexus-bak-<ts> backup).
+version: 0.1.0
+triggers:
+  - read file
+  - write file
+  - edit file
+  - save file
+  - create file
+  - open file
+tags:
+  - files
+  - core
+requiredRoots:
+  - path
+safetyMode: edit
+example: |
+  skill.run({ id: "file.read_write", nodeId: "workstation-1", execute: true, vars: { mode: "write", path: "D:/brain/notes/todo.md", content: "# Todo" } })
+vars:
+  mode:
+    default: read
+    description: "read (default) or write"
+  path:
+    required: true
+    description: File path on the node (must be within the node roots).
+  content:
+    default: ""
+    description: Text to write (used when mode=write).
+steps:
+  - name: Read file
+    when: { var: mode, equals: read }
+    tool: file.read
+    args:
+      path: "{{path}}"
+  - name: Write file
+    when: { var: mode, equals: write }
+    tool: file.write
+    args:
+      path: "{{path}}"
+      content: "{{content}}"
