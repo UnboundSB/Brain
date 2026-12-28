@@ -19,6 +19,7 @@ import * as path from 'path';
 import * as readline from 'readline';
 import { fileURLToPath } from 'url';
 import { runMemoryCli } from '../../memory/src/cli.js';
+import { runSkillsCli } from '../../skills/src/cli.js';
 
 export const VERSION = '0.1.0';
 
@@ -644,6 +645,7 @@ Commands:
   code, eval     Execute a code snippet or script file (python, node, powershell, bash, cmd)
   shell, repl    Interactive terminal with directory tracking
   memory, mem    Fast refreshable agent memory: task tree, focus task, facts, links
+  skill, skills  Reusable skills: list, search, show, run playbooks, add, learn from traces
   help           Show this help
   version        Print version
 
@@ -658,8 +660,11 @@ Examples:
   brain memory context                     read the live working memory
   brain memory add task "Ship memory" --focus
   brain memory complete <id> --note "tests pass"
+  brain skill list                         list built-in playbooks and SKILL.md skills
+  brain skill run deploy_static_site --var siteDir=./site --json
+  brain skill learn deploy_static_site --description "..." --trace trace.json
 
-Run "brain run --help", "brain code --help" or "brain memory help" for details.
+Run "brain run --help", "brain code --help", "brain memory help" or "brain skill help" for details.
 `);
 }
 
@@ -1005,6 +1010,9 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   if (cmd === 'memory' || cmd === 'mem') {
     return runMemoryCli(rest);
+  }
+  if (cmd === 'skill' || cmd === 'skills') {
+    return runSkillsCli(rest);
   }
   process.stderr.write(`Unknown command: ${cmd}\nRun "brain help" for usage.\n`);
   return 2;

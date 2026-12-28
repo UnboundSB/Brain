@@ -12,6 +12,7 @@
  */
 
 import { createInterface } from 'node:readline/promises';
+import * as path from 'node:path';
 
 import WebSocket from 'ws';
 
@@ -22,6 +23,14 @@ import {
   formatTree,
   type NodePatch,
 } from '../../memory/src/store.js';
+import {
+  SkillRegistry,
+  executePlaybook,
+  planPlaybook,
+  summarizeSkill,
+  learnPlaybook,
+  type TraceCall,
+} from '../../skills/src/index.js';
 
 let uuidv4Module: { v4: () => string } | null = null;
 async function getUuidv4(): Promise<() => string> {
@@ -44,7 +53,34 @@ interface McpConfig {
   token: string;
   /** Optional explicit path to the local memory journal (else BRAIN_MEMORY_FILE / .brain). */
   memoryFile?: string;
+  /** Extra skill directories to scan (highest precedence). */
+  skillsDirs?: string[];
 }
+
+/** Body tools handled by a Nexus node (everything else is local/agent-level). */
+const NODE_TOOL_NAMES = new Set([
+  'system.info',
+  'shell.exec',
+  'file.read',
+  'file.write',
+  'file.list',
+  'git.status',
+  'git.pull',
+  'git.commit',
+  'computer.screenshot',
+  'computer.click',
+  'computer.move',
+  'computer.drag',
+  'computer.scroll',
+  'computer.type',
+  'computer.key',
+  'computer.speak',
+  'computer.listen',
+  'computer.mouse_move_to',
+  'computer.mouse_move_by',
+  'computer.mouse_get_position',
+  'computer.mouse_drag_path',
+]);
 
 /**
  * Agent memory tools. These run locally inside the MCP server (no node/relay
@@ -211,6 +247,116 @@ const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Reco
   },
 ];
 
+/**
+ * Skill registry tools (the Brain's Phase 5 skills layer). They run locally in
+ * the MCP server, read skill files from disk, and forward playbook steps to
+ * Nexus nodes through the relay when `execute: true`.
+ */
+const SKILL_TOOLS: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [
+  {
+    name: 'skill.list',
+    description:
+      'List reusable Brain skills and playbooks. Includes built-in playbooks (shell.run, file.read_write, web.search, deploy_static_site, git_commit_push, speak_with_captions) and SKILL.md instruction skills (frontend-design, site-themes, scroll-motion, explode-effects, site-interactions, webgl-3d, frontend-effects-catalog) discovered from builtin, ~/.config, project .opencode/skills, .claude/skills, .agents/skills and .brain/skills. Filter by query, tag, kind or source.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Match against id, name, description, triggers and tags.' },
+        tag: { type: 'string' },
+        kind: { type: 'string', enum: ['instructions', 'playbook'] },
+        source: { type: 'string', description: 'builtin, global, project, env or custom' },
+      },
+    },
+  },
+  {
+    name: 'skill.get',
+    description:
+      'Return one skill in full by id: for instruction skills the Markdown body plus baseDir and supporting files; for playbooks the vars, steps, safety mode and example. Use after skill.list or skill.search to load the instructions you should follow.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: 'Skill id, e.g. "scroll-motion", "explode-effects", "deploy_static_site".' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'skill.search',
+    description:
+      'Search skills by intent, e.g. "explode scroll", "gsap", "glassmorphism", "page transition", "deploy site". Returns ranked hits with score.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        limit: { type: 'number', description: 'Max hits (default 10).' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'skill.run',
+    description:
+      'Run a skill by id. For an instructions skill, returns its body, baseDir and supporting files to follow. For a playbook, resolves vars into concrete body-tool steps; with execute:true it runs node steps through the target node (nodeId required) and stops on the first failure. Steps using web.search are returned as agent steps for you to perform. Run without execute:true first to inspect the plan.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Skill id, e.g. "deploy_static_site", "shell.run", "git_commit_push".' },
+        vars: { type: 'object', additionalProperties: true, description: 'Playbook variables, e.g. { siteDir: "D:/site", message: "fix nav" }.' },
+        nodeId: { type: 'string', description: 'Target Nexus node for node-tool steps.' },
+        execute: { type: 'boolean', description: 'true runs the resolved steps; false/omitted returns the plan only.' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'skill.add',
+    description:
+      'Save a reusable playbook skill. Provide explicit steps [{ name?, tool, args }] or a successful trace of tool calls [{ tool, args, ok? }] from a task that just worked — the Brain learns the skill from the trace (failed calls are dropped and nodeId becomes {{nodeId}}). Written to <cwd>/.brain/skills/<name>/skill.yaml so future skill.run calls can reuse it.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'Skill id / name, e.g. "deploy_static_site" or "publish_blog".' },
+        description: { type: 'string' },
+        triggers: { type: 'array', items: { type: 'string' } },
+        tags: { type: 'array', items: { type: 'string' } },
+        steps: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              tool: { type: 'string' },
+              args: { type: 'object', additionalProperties: true },
+              when: { type: 'object' },
+              continueOnError: { type: 'boolean' },
+            },
+            required: ['tool'],
+          },
+        },
+        trace: {
+          type: 'array',
+          description: 'Successful tool-call trace to convert into steps.',
+          items: {
+            type: 'object',
+            properties: {
+              tool: { type: 'string' },
+              args: { type: 'object', additionalProperties: true },
+              ok: { type: 'boolean' },
+              status: { type: 'string' },
+              name: { type: 'string' },
+            },
+            required: ['tool'],
+          },
+        },
+        vars: { type: 'object', additionalProperties: true },
+        requiredRoots: { type: 'array', items: { type: 'string' } },
+        safetyMode: { type: 'string' },
+        example: { type: 'string' },
+        dir: { type: 'string', description: 'Optional skills root (default <cwd>/.brain/skills).' },
+        overwrite: { type: 'boolean' },
+      },
+      required: ['name'],
+    },
+  },
+];
+
 const TOOLS = [
   { name: 'system.info', description: 'Return node identity, OS, capabilities, safety mode.' },
   { name: 'shell.exec', description: 'Run a shell command on a node and return stdout/stderr/exit code.' },
@@ -240,6 +386,7 @@ function parseArgs(argv: string[]): Partial<McpConfig> {
     else if (a === '--room') out.room = argv[++i];
     else if (a === '--token') out.token = argv[++i];
     else if (a === '--memory') out.memoryFile = argv[++i];
+    else if (a === '--skills-dir') out.skillsDirs = [...(out.skillsDirs ?? []), argv[++i]];
   }
   return out;
 }
@@ -257,6 +404,7 @@ class NexusMcp {
   private connected = false;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   private memoryStore?: MemoryStore;
+  private skillStore?: SkillRegistry;
 
   config: McpConfig;
   constructor(config: McpConfig) {
@@ -366,6 +514,172 @@ class NexusMcp {
     }
   }
 
+  private skills(): SkillRegistry {
+    if (!this.skillStore) {
+      this.skillStore = new SkillRegistry({ dirs: this.config.skillsDirs ?? [] });
+    }
+    return this.skillStore;
+  }
+
+  private async handleSkillCall(name: string, a: Record<string, unknown>): Promise<unknown> {
+    const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+    const optStr = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() ? v : undefined);
+    try {
+      const reg = this.skills();
+      let payload: unknown;
+      switch (name) {
+        case 'skill.list': {
+          const kind = optStr(a.kind);
+          if (kind && kind !== 'instructions' && kind !== 'playbook') {
+            throw new Error('kind must be "instructions" or "playbook"');
+          }
+          const list = reg
+            .list({
+              query: optStr(a.query),
+              tag: optStr(a.tag),
+              kind: kind as 'instructions' | 'playbook' | undefined,
+              source: optStr(a.source) as any,
+            })
+            .map(summarizeSkill);
+          payload = { count: list.length, skills: list, ...(reg.errors.length ? { errors: reg.errors } : {}) };
+          break;
+        }
+        case 'skill.get': {
+          const id = str(a.id ?? a.name ?? a.skill);
+          const skill = reg.get(id);
+          if (!skill) throw new Error(`No skill "${id}". Try skill.list.`);
+          payload = skill;
+          break;
+        }
+        case 'skill.search': {
+          const query = str(a.query);
+          if (!query.trim()) throw new Error('query is required');
+          const limit = typeof a.limit === 'number' && Number.isFinite(a.limit) ? a.limit : 10;
+          const hits = reg.search(query, limit);
+          payload = {
+            query,
+            count: hits.length,
+            hits: hits.map((h) => ({ score: h.score, ...summarizeSkill(h.skill) })),
+          };
+          break;
+        }
+        case 'skill.run': {
+          const id = str(a.id ?? a.name ?? a.skill);
+          const skill = reg.get(id);
+          if (!skill) throw new Error(`No skill "${id}". Try skill.list.`);
+          if (skill.kind === 'instructions') {
+            payload = {
+              id: skill.id,
+              name: skill.name,
+              kind: 'instructions',
+              description: skill.description,
+              path: skill.path,
+              baseDir: skill.baseDir,
+              files: skill.files,
+              body: skill.body ?? '',
+            };
+            break;
+          }
+          const vars: Record<string, unknown> =
+            a.vars && typeof a.vars === 'object' && !Array.isArray(a.vars)
+              ? { ...(a.vars as Record<string, unknown>) }
+              : {};
+          const nodeId = optStr(a.nodeId) ?? (typeof vars.nodeId === 'string' ? vars.nodeId : undefined);
+          if (nodeId !== undefined && vars.nodeId === undefined) vars.nodeId = nodeId;
+          if (a.execute === true) {
+            payload = await executePlaybook(skill, vars, async (step) => {
+              if (NODE_TOOL_NAMES.has(step.tool)) {
+                if (!nodeId) {
+                  return {
+                    status: 'error',
+                    error: `Step "${step.label}" uses ${step.tool}, which needs a nodeId (pass nodeId or vars.nodeId).`,
+                  };
+                }
+                const stepArgs = {
+                  ...step.args,
+                  nodeId:
+                    typeof step.args.nodeId === 'string' && step.args.nodeId.trim() ? step.args.nodeId : nodeId,
+                };
+                try {
+                  const timeoutMs = step.tool === 'computer.listen' ? 90000 : 300000;
+                  const result = await this.callNode(step.tool as ToolName, nodeId, stepArgs, timeoutMs);
+                  if (!result.ok) {
+                    return { status: 'error', error: result.error ?? 'node command failed', output: result.output };
+                  }
+                  return { status: 'ok', output: result.output };
+                } catch (err: any) {
+                  return { status: 'error', error: err?.message ?? String(err) };
+                }
+              }
+              if (step.tool === 'web.search') {
+                return {
+                  status: 'agent',
+                  output: {
+                    tool: 'web.search',
+                    args: step.args,
+                    message: 'Agent step: perform this web search with your own web search tool, then continue.',
+                  },
+                };
+              }
+              return {
+                status: 'agent',
+                output: {
+                  tool: step.tool,
+                  args: step.args,
+                  message: `"${step.tool}" is not a Nexus node tool — complete this step with your own tools.`,
+                },
+              };
+            });
+          } else {
+            payload = planPlaybook(skill, vars);
+          }
+          break;
+        }
+        case 'skill.add': {
+          const rawSteps = Array.isArray(a.steps) ? (a.steps as any[]) : undefined;
+          const rawTrace = Array.isArray(a.trace) ? (a.trace as TraceCall[]) : undefined;
+          if (!rawSteps && !rawTrace) {
+            throw new Error('skill.add needs "steps" (array of { tool, args }) or "trace" (successful tool calls)');
+          }
+          const name = str(a.name ?? a.id).trim();
+          if (!name) throw new Error('name is required');
+          const description = str(a.description).trim() || `Learned skill ${name}`;
+          const dir =
+            typeof a.dir === 'string' && a.dir.trim()
+              ? path.resolve(process.cwd(), a.dir)
+              : path.join(process.cwd(), '.brain', 'skills');
+          const saved = learnPlaybook(
+            {
+              id: name,
+              name,
+              description,
+              triggers: Array.isArray(a.triggers) ? a.triggers.map(String) : undefined,
+              tags: Array.isArray(a.tags) ? a.tags.map(String) : undefined,
+              example: optStr(a.example),
+              vars: a.vars as Record<string, unknown> | undefined,
+              requiredRoots: Array.isArray(a.requiredRoots) ? a.requiredRoots.map(String) : undefined,
+              safetyMode: optStr(a.safetyMode),
+              steps: rawSteps as any,
+              trace: rawTrace,
+            },
+            { dir, overwrite: a.overwrite === true }
+          );
+          reg.reload();
+          payload = { id: saved.id, path: saved.path, skill: summarizeSkill(saved.skill) };
+          break;
+        }
+        default:
+          throw new Error(`Unknown skill tool "${name}"`);
+      }
+      return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }], isError: false };
+    } catch (err: any) {
+      return {
+        content: [{ type: 'text', text: `skill error: ${err?.message ?? String(err)}` }],
+        isError: true,
+      };
+    }
+  }
+
   async connect(): Promise<void> {
     this.client = new RelayClient(this.config.relayUrl, {
       onFrame: (frame: Frame) => {
@@ -430,7 +744,7 @@ class NexusMcp {
         required: ['nodeId'],
       },
     }));
-    return [...nodeTools, ...MEMORY_TOOLS];
+    return [...nodeTools, ...MEMORY_TOOLS, ...SKILL_TOOLS];
   }
 
   async handleCall(
@@ -440,6 +754,9 @@ class NexusMcp {
     const a = args ?? {};
     if (name.startsWith('memory.')) {
       return this.handleMemoryCall(name, a);
+    }
+    if (name.startsWith('skill.')) {
+      return this.handleSkillCall(name, a);
     }
     const tool = name as ToolName;
     const nodeId = typeof a.nodeId === 'string' ? a.nodeId : '';
@@ -539,6 +856,7 @@ void (async () => {
   if (cli.room) config.room = cli.room;
   if (cli.token) config.token = cli.token;
   if (cli.memoryFile) config.memoryFile = cli.memoryFile;
+  if (cli.skillsDirs?.length) config.skillsDirs = cli.skillsDirs;
 
   const server = new NexusMcp(config);
   await server.runStdio();
