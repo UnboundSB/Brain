@@ -1,0 +1,50 @@
+name: git_commit_push
+description: Stage all changes in a git repository on a Nexus node, commit them with a message, and optionally push the current branch. Checks git status first and stops on failure.
+version: 0.1.0
+triggers:
+  - commit and push
+  - commit push
+  - git commit
+  - git push
+  - save changes to git
+  - push to github
+tags:
+  - git
+  - core
+requiredRoots:
+  - repo
+safetyMode: edit
+example: |
+  skill.run({ id: "git_commit_push", nodeId: "workstation-1", execute: true, vars: { repo: "D:/brain", message: "Add frontend skills" } })
+vars:
+  repo:
+    default: "."
+    description: Repository directory on the node (inside roots).
+  message:
+    required: true
+    description: Commit message (avoid double quotes).
+  push:
+    default: true
+    description: "true to push after committing, false to commit only."
+steps:
+  - name: Check status
+    tool: git.status
+    args:
+      path: "{{repo}}"
+  - name: Stage all changes
+    tool: shell.exec
+    args:
+      command: git add -A
+      cwd: "{{repo}}"
+  - name: Commit
+    tool: shell.exec
+    args:
+      command: 'git commit -m "{{message}}"'
+      cwd: "{{repo}}"
+  - name: Push
+    when: { var: push, equals: "true" }
+    tool: shell.exec
+    args:
+      command: git push
+      cwd: "{{repo}}"
+      timeoutMs: 180000
