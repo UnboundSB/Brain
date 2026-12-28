@@ -39,9 +39,9 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 | Sight | Screen preview / screenshot | Implemented (source) | ✓ | Planned | Planned | Needs `screenshot-desktop` native build |
 | Sight | Live screen preview stream | Not started | — | — | — | WebSocket stream to browser viewer |
 | Sight | OCR / read text on screen | Not started | — | — | — | Tesseract or similar |
-| Speech | Text-to-speech (agent speaks) | Not started | — | — | — | System TTS or edge-tts |
-| Speech | Speech-to-text (agent hears) | Not started | — | — | — | System STT or Whisper |
-| Voice | Real-time captions/subtitles | Not started | — | — | — | Display what agent says/does as text |
+| Speech | Text-to-speech (agent speaks) | Implemented (source) | ✓ | ✓ (pyttsx3) | ✓ (pyttsx3/espeak) | `computer.speak`: pyttsx3, optional Piper .onnx voices |
+| Speech | Speech-to-text (agent hears) | Implemented (source) | ✓ | Planned | Planned | `computer.listen`: faster-whisper tiny, live caption bar, 3s silence stop |
+| Voice | Real-time captions/subtitles | Implemented (source) | ✓ | — | — | Desktop caption overlay; browser viewer stream still pending |
 | Hands | Mouse click / move / drag | Implemented (source) | ✓ (robotjs) | Planned | Planned | robotjs on Windows |
 | Hands | Keyboard type / key / hotkey | Implemented (source) | ✓ (robotjs) | Planned | Planned | robotjs on Windows |
 | Hands | Scroll | Implemented (source) | ✓ | Planned | Planned | |
@@ -209,7 +209,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 | Phase | Status | Done | Blocked by |
 |-------|--------|------|------------|
 | 1 Foundation | In progress | T-1.1…T-1.14 (code exists), T-1.15…T-1.17 (safety code exists, untested E2E) | Native modules (`robotjs`/`screenshot-desktop`) need `allowScripts` + builds |
-| 2 Body (cross-platform/speech/captions/preview) | Not started | — | Phase 1 green + native modules |
+| 2 Body (cross-platform/speech/captions/preview) | In progress | T-2.6…T-2.9 done (voice chat, captions, MCP tools) | macOS/Linux nodes, browser caption stream |
 | 3 Brain core | Not started | — | Phase 2 |
 | 4 Senses & limbs | Not started | — | Phase 3 |
 | 5 Skills | Not started | — | Phase 4 |
