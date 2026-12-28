@@ -18,6 +18,7 @@ No inbound ports. No public IP. No vendor lock-in. Your computer stays yours.
 
 - **One tool surface, any agent.** A single canonical MCP tool set (`shell.exec`, `file.*`, `computer.*`, `git.*`) works with any MCP client.
 - **Local voice, built in.** Agents speak aloud (`computer.speak`), hear you (`computer.listen`), and show a **live caption bar** while they listen — fully local TTS + STT, no cloud keys.
+- **Refreshable agent memory.** A fast goal tree + link graph that holds the **core task in hand**, open subtasks, blockers, questions, and pinned facts. Agents reload a compact working-memory snapshot every turn with `memory.context` and update it with `memory.add` / `memory.complete` — the focus auto-advances when a task finishes.
 - **Outbound-only networking.** Nodes dial out to a lightweight relay, so there are no open inbound ports to firewall, tunnel, or expose.
 - **Safety you can actually inspect.** Per-node permission modes (`plan` / `edit` / `bypass` / `disabled`), root-confined files, allow/deny lists, hard-blocked destructive commands, approval gates, and an append-only audit log (`logs/audit.jsonl`).
 - **A real body, not a demo.** Screen capture, mouse/keyboard control, speech, shell, files, and git — all callable from the same agent loop.
@@ -35,6 +36,7 @@ No inbound ports. No public IP. No vendor lock-in. Your computer stays yours.
 | **Limbs** | Shell commands with real exit codes, file read/write/list confined to roots, git status/pull/commit | `shell.exec`, `file.read`, `file.write`, `file.list`, `git.status`, `git.pull`, `git.commit` |
 | **Nervous system** | Outbound-only relay + stdio MCP server + node daemon | `nexus-relay`, `nexus-node`, `nexus-mcp` |
 | **Terminal utility** | Standalone `brain` CLI: run shell commands, execute code snippets, interactive shell | `brain run`, `brain code`, `brain shell` |
+| **Memory** | Refreshable working-memory graph: goal tree, focus task, typed links, budgeted context, search | `memory.context`, `memory.add`, `memory.complete`, `memory.link`, `memory.search`, `memory.tree`, … (`brain memory`) |
 | **Safety** | Modes, roots, deny-lists, approvals, audit log | Built into every node command |
 
 Native desktop actions (`computer.click`, `type`, `key`, `screenshot`, …) require `robotjs` and `screenshot-desktop` native builds; voice requires the Python audio dependencies listed in [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
@@ -98,6 +100,47 @@ After `npm link` (or `npm install -g .`) the same commands are available directl
 
 ---
 
+## Agent memory graph
+
+Agents forget between turns. `memory.*` is a fast, local working-memory utility they can **re-read and update** at any time. It is stored as an append-only JSONL journal (`.brain/memory.jsonl`, override with `BRAIN_MEMORY_FILE`), replayed into an in-memory graph, so reads are instant and the CLI and MCP server always share one live state.
+
+**Shape of the memory**
+
+- **Tree:** every node hangs off a root `goal` via `parentId` — goals → tasks → subtasks, with facts, decisions, questions, notes, entities, and artifacts attached where they belong.
+- **Graph:** typed edges (`depends_on`, `blocks`, `relates_to`, `produces`, `answers`, `supersedes`, `derived_from`, …) cross-link nodes beyond the tree.
+- **Focus:** one node is the **core task in hand**. Adding the first task takes focus; `memory.focus` switches it; completing the focus **auto-advances** to its first open child → sibling → nearest open task from the root, or clears when nothing is left.
+- **Refresh:** `memory.context` re-renders a compact, char-budgeted document (focus, root, task tree, blocked items, open questions, pinned facts/decisions, links) from the latest state on every call.
+
+**MCP tools** (run locally inside the MCP server — no `nodeId`, no relay round-trip):
+
+| Tool | Purpose |
+|------|---------|
+| `memory.context` | Refresh the working memory (call first each turn) |
+| `memory.add` | Add a node; `focus: true` makes it the core task |
+| `memory.update` | Edit title/body/status/tags/kind/parent; `done` on focus advances it |
+| `memory.focus` | Set or read the core task in hand |
+| `memory.complete` | Mark done with an optional outcome note and advance focus |
+| `memory.link` / `memory.unlink` | Add/remove typed relations |
+| `memory.search` | Ranked text search with kind/status filters |
+| `memory.tree` | Indented goal/task tree plus links |
+| `memory.remove` / `memory.stats` | Delete a node (children reattach) / inspect counts |
+
+**CLI** (`brain memory …`, same journal as the MCP tools):
+
+```bash
+brain memory context --budget 4000
+brain memory add goal "Launch the product"
+brain memory add task "Write the docs" --focus
+brain memory add fact "Users want offline mode" --pinned
+brain memory complete <task-id> --note "docs merged"
+brain memory link <from-id> <to-id> --rel depends_on
+brain memory tree
+```
+
+Storage details: each mutation appends one JSON-serialized op with a version number; other processes sync by reading only the new bytes since their last offset and fall back to a full reload on any version gap. A partial trailing line from a crash is trimmed on load, and the journal auto-compacts to a single snapshot line when it grows much larger than the live graph.
+
+---
+
 ## Voice chat for any agent
 
 `computer.speak` and `computer.listen` turn any MCP client into a hands-free assistant:
@@ -149,7 +192,8 @@ Audio setup: see [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
 - `packages/node` — node daemon: executes tools subject to the safety policy and audit log
 - `packages/relay` — lightweight outbound-only rendezvous relay
 - `packages/mcp` — stdio MCP server bridging any MCP client to nodes
-- `packages/cli` — standalone `brain` command-line utility (`run`, `code`, `shell`)
+- `packages/cli` — standalone `brain` command-line utility (`run`, `code`, `shell`, `memory`)
+- `packages/memory` — refreshable agent memory graph (JSONL journal, goal tree, focus, links, MCP tools)
 - `packages/audio` — local speech sidecar (pyttsx3/Piper TTS, faster-whisper STT, caption overlay)
 - `packages/shared` — protocol frames, types, helpers
 

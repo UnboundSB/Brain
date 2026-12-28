@@ -17,6 +17,7 @@ import * as os from 'os';
 import * as path from 'path';
 import * as readline from 'readline';
 import { fileURLToPath } from 'url';
+import { runMemoryCli } from '../../memory/src/cli.js';
 export const VERSION = '0.1.0';
 const SHELL_ALIASES = {
     powershell: 'powershell',
@@ -575,6 +576,7 @@ Commands:
   run, exec      Run a shell command and stream its output
   code, eval     Execute a code snippet or script file (python, node, powershell, bash, cmd)
   shell, repl    Interactive terminal with directory tracking
+  memory, mem    Fast refreshable agent memory: task tree, focus task, facts, links
   help           Show this help
   version        Print version
 
@@ -586,8 +588,11 @@ Examples:
   brain code "console.log(6 * 7)"          auto-detects Node / Python / PowerShell
   brain code --file scripts/demo.py        run a script file
   brain shell                              interactive terminal
+  brain memory context                     read the live working memory
+  brain memory add task "Ship memory" --focus
+  brain memory complete <id> --note "tests pass"
 
-Run "brain run --help" or "brain code --help" for per-command options.
+Run "brain run --help", "brain code --help" or "brain memory help" for details.
 `);
 }
 function printRunHelp() {
@@ -921,6 +926,9 @@ export async function main(argv = process.argv.slice(2)) {
     }
     if (cmd === 'shell' || cmd === 'repl' || cmd === 'terminal') {
         return cliShell(rest);
+    }
+    if (cmd === 'memory' || cmd === 'mem') {
+        return runMemoryCli(rest);
     }
     process.stderr.write(`Unknown command: ${cmd}\nRun "brain help" for usage.\n`);
     return 2;

@@ -16,6 +16,12 @@ import { createInterface } from 'node:readline/promises';
 import WebSocket from 'ws';
 
 import { RelayClient } from './transport.js';
+import {
+  MemoryStore,
+  defaultMemoryFile,
+  formatTree,
+  type NodePatch,
+} from '../../memory/src/store.js';
 
 let uuidv4Module: { v4: () => string } | null = null;
 async function getUuidv4(): Promise<() => string> {
@@ -36,7 +42,153 @@ interface McpConfig {
   relayUrl: string;
   room: string;
   token: string;
+  /** Optional explicit path to the local memory journal (else BRAIN_MEMORY_FILE / .brain). */
+  memoryFile?: string;
 }
+
+/**
+ * Agent memory tools. These run locally inside the MCP server (no node/relay
+ * round-trip) and operate on the shared JSONL memory graph on this machine.
+ */
+const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [
+  {
+    name: 'memory.context',
+    description:
+      'Refresh and return the agent\u2019s live working memory: current focus task, goal tree, blockers, open questions, key facts/decisions, and links. Call this first every turn (or after updates) to reload state.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        budget: { type: 'number', description: 'Soft character budget for the rendered memory (default 6000).' },
+        maxDepth: { type: 'number', description: 'Max depth of the task tree to render (default 5).' },
+        includeDone: { type: 'boolean', description: 'Include completed/dropped nodes in the tree (default false).' },
+      },
+    },
+  },
+  {
+    name: 'memory.add',
+    description:
+      'Add a node to the memory graph. Kinds: goal, task, subtask, fact, decision, question, note, entity, artifact. New nodes attach under the current focus by default; set focus:true to make it the core task in hand.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        kind: { type: 'string', description: 'goal, task, subtask, fact, decision, question, note, entity, artifact' },
+        title: { type: 'string' },
+        body: { type: 'string' },
+        parentId: { type: 'string', description: 'Parent node id (defaults to current focus / root)' },
+        tags: { type: 'array', items: { type: 'string' } },
+        status: { type: 'string', description: 'open, active, done, blocked, dropped' },
+        pinned: { type: 'boolean' },
+        focus: { type: 'boolean', description: 'Make this node the new core task in hand' },
+      },
+      required: ['kind', 'title'],
+    },
+  },
+  {
+    name: 'memory.update',
+    description:
+      'Update a memory node (title, body, status, kind, tags, pinned, parentId). Setting status to done on the focus auto-advances focus to the next open task.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        title: { type: 'string' },
+        body: { type: 'string' },
+        status: { type: 'string', description: 'open, active, done, blocked, dropped' },
+        kind: { type: 'string' },
+        tags: { type: 'array', items: { type: 'string' } },
+        pinned: { type: 'boolean' },
+        parentId: { type: ['string', 'null'] },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'memory.focus',
+    description:
+      'Set the core task in hand to an existing node (demotes the previous focus back to open). Omit id to read the current focus.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+    },
+  },
+  {
+    name: 'memory.complete',
+    description:
+      'Mark a node done, optionally append an outcome note, and auto-advance focus if it was the core task (open child \u2192 sibling \u2192 nearest open task from the root).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        note: { type: 'string', description: 'Short outcome note appended to the node body' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'memory.link',
+    description:
+      'Add a typed relation between two nodes (e.g. depends_on, blocks, relates_to, produces, answers, supersedes, derived_from, part_of, or custom snake_case).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        from: { type: 'string' },
+        to: { type: 'string' },
+        rel: { type: 'string', description: 'Relation name, default relates_to' },
+        note: { type: 'string' },
+      },
+      required: ['from', 'to'],
+    },
+  },
+  {
+    name: 'memory.unlink',
+    description: 'Remove a relation between two nodes (all relations, or one when rel is given).',
+    inputSchema: {
+      type: 'object',
+      properties: { from: { type: 'string' }, to: { type: 'string' }, rel: { type: 'string' } },
+      required: ['from', 'to'],
+    },
+  },
+  {
+    name: 'memory.search',
+    description: 'Search memory nodes by text (title, body, tags) with ranked results; optional kind/status filters.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string' },
+        kind: { type: 'string' },
+        status: { type: 'string' },
+        limit: { type: 'number' },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'memory.tree',
+    description: 'Return the goal/task tree rooted at the root goal (or rootId) plus cross-links. depth limits levels.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        rootId: { type: 'string' },
+        depth: { type: 'number' },
+        includeDone: { type: 'boolean' },
+      },
+    },
+  },
+  {
+    name: 'memory.remove',
+    description: 'Remove a node from the graph. Its children reattach to its parent and incident links are deleted.',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'memory.stats',
+    description: 'Show memory graph stats: counts by kind/status, focus, root, journal size and version.',
+    inputSchema: { type: 'object', properties: {} },
+  },
+];
 
 const TOOLS = [
   { name: 'system.info', description: 'Return node identity, OS, capabilities, safety mode.' },
@@ -66,6 +218,7 @@ function parseArgs(argv: string[]): Partial<McpConfig> {
     if (a === '--relay') out.relayUrl = argv[++i];
     else if (a === '--room') out.room = argv[++i];
     else if (a === '--token') out.token = argv[++i];
+    else if (a === '--memory') out.memoryFile = argv[++i];
   }
   return out;
 }
@@ -82,10 +235,103 @@ class NexusMcp {
   private client?: RelayClient;
   private connected = false;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private memoryStore?: MemoryStore;
 
   config: McpConfig;
   constructor(config: McpConfig) {
     this.config = config;
+  }
+
+  private memory(): MemoryStore {
+    if (!this.memoryStore) {
+      this.memoryStore = new MemoryStore({
+        file: this.config.memoryFile || defaultMemoryFile(),
+      });
+    }
+    return this.memoryStore;
+  }
+
+  private async handleMemoryCall(name: string, a: Record<string, unknown>): Promise<unknown> {
+    const str = (v: unknown): string => (typeof v === 'string' ? v : '');
+    const optStr = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined);
+    const optNum = (v: unknown): number | undefined => (typeof v === 'number' && Number.isFinite(v) ? v : undefined);
+    const optTags = (v: unknown): string[] | undefined => {
+      if (Array.isArray(v)) return v.map((x) => String(x));
+      if (typeof v === 'string') return v.split(',').map((s) => s.trim()).filter(Boolean);
+      return undefined;
+    };
+
+    try {
+      const store = this.memory();
+      let payload: unknown;
+      switch (name) {
+        case 'memory.context':
+          payload = store.context({
+            budget: optNum(a.budget),
+            maxDepth: optNum(a.maxDepth) ?? optNum(a.depth),
+            includeDone: a.includeDone === true,
+          });
+          break;
+        case 'memory.add':
+          payload = store.add({
+            kind: str(a.kind),
+            title: str(a.title),
+            body: optStr(a.body),
+            parentId: a.parentId === null ? null : optStr(a.parentId),
+            tags: optTags(a.tags),
+            status: optStr(a.status),
+            pinned: a.pinned === true,
+            focus: a.focus === true,
+          });
+          break;
+        case 'memory.update': {
+          const patch: Record<string, unknown> = {};
+          for (const key of ['title', 'body', 'status', 'kind', 'tags', 'pinned', 'parentId'] as const) {
+            if (a[key] !== undefined) patch[key] = key === 'tags' ? optTags(a[key]) : a[key];
+          }
+          payload = store.update(str(a.id), patch as NodePatch);
+          break;
+        }
+        case 'memory.focus':
+          payload = store.focus(optStr(a.id));
+          break;
+        case 'memory.complete':
+          payload = store.complete(str(a.id), optStr(a.note));
+          break;
+        case 'memory.link':
+          payload = store.link(str(a.from), str(a.to), optStr(a.rel) ?? 'relates_to', optStr(a.note));
+          break;
+        case 'memory.unlink':
+          payload = store.unlink(str(a.from), str(a.to), optStr(a.rel));
+          break;
+        case 'memory.search': {
+          const query = str(a.query);
+          const hits = store.search(query, { kind: optStr(a.kind), status: optStr(a.status), limit: optNum(a.limit) });
+          payload = { query, count: hits.length, hits };
+          break;
+        }
+        case 'memory.tree': {
+          const result = store.tree(optStr(a.rootId), optNum(a.depth) ?? 5, a.includeDone !== false);
+          payload = { ...result, text: formatTree(result, store.focus().focusId) };
+          break;
+        }
+        case 'memory.remove':
+          payload = store.remove(str(a.id));
+          break;
+        case 'memory.stats':
+          payload = store.stats();
+          break;
+        default:
+          throw new Error(`Unknown memory tool "${name}"`);
+      }
+      const text = name === 'memory.context' ? (payload as { text: string }).text : JSON.stringify(payload, null, 2);
+      return { content: [{ type: 'text', text }], isError: false };
+    } catch (err: any) {
+      return {
+        content: [{ type: 'text', text: `memory error: ${err?.message ?? String(err)}` }],
+        isError: true,
+      };
+    }
   }
 
   async connect(): Promise<void> {
@@ -121,7 +367,7 @@ class NexusMcp {
   }
 
   listTools(): unknown[] {
-    return TOOLS.map((t) => ({
+    const nodeTools = TOOLS.map((t) => ({
       name: t.name,
       description: t.description,
       inputSchema: {
@@ -152,14 +398,18 @@ class NexusMcp {
         required: ['nodeId'],
       },
     }));
+    return [...nodeTools, ...MEMORY_TOOLS];
   }
 
   async handleCall(
     name: string,
     args: Record<string, unknown> | undefined
   ): Promise<unknown> {
-    const tool = name as ToolName;
     const a = args ?? {};
+    if (name.startsWith('memory.')) {
+      return this.handleMemoryCall(name, a);
+    }
+    const tool = name as ToolName;
     const nodeId = typeof a.nodeId === 'string' ? a.nodeId : '';
     if (!nodeId) throw new Error('nodeId is required');
 
@@ -250,11 +500,13 @@ void (async () => {
     relayUrl: process.env.NEXUS_RELAY ?? 'ws://localhost:8080',
     room: process.env.NEXUS_ROOM ?? 'default',
     token: process.env.NEXUS_TOKEN ?? 'changeme',
+    memoryFile: process.env.BRAIN_MEMORY_FILE || undefined,
   };
   const cli = parseArgs(process.argv.slice(2));
   if (cli.relayUrl) config.relayUrl = cli.relayUrl;
   if (cli.room) config.room = cli.room;
   if (cli.token) config.token = cli.token;
+  if (cli.memoryFile) config.memoryFile = cli.memoryFile;
 
   const server = new NexusMcp(config);
   await server.runStdio();

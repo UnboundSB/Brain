@@ -11,3 +11,4 @@ packages/audio/models/
 .DS_Store
 Thumbs.db
 *.pid
+.brain/
