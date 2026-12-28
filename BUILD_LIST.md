@@ -139,7 +139,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 - [ ] **T-3.4** Reflector: after each step or failure, LLM writes short reflection: what happened, what to change, whether goal is met.
   - AC: Reflections stored in task memory and visible in `brain.get_task`.
 - [ ] **T-3.5** Memory: short-term (current task context) + long-term (index of past tasks, solutions, failures).
-  - In progress: working-memory graph implemented (`packages/memory`): goal tree + typed links + auto-advancing focus + budgeted `memory.context`; persisted as append-only JSONL (`.brain/memory.jsonl`) with multi-process sync, compaction, search, CLI (`brain memory …`) and MCP tools (`memory.*`). Long-term recall index over past tasks still pending.
+  - In progress: working-memory graph implemented (`packages/memory`): **ordered n-ary task tree** (children priority-ordered left→right; work order is depth-first, leftmost deepest leaf first; finished branches auto-complete), typed links, auto-advancing focus, budgeted `memory.context` with numbered Next up, `memory.plan` / `memory.reorder`; persisted as append-only JSONL (`.brain/memory.jsonl`) with multi-process sync, compaction, search, CLI (`brain memory …`) and MCP tools (`memory.*`). Long-term recall index over past tasks still pending.
   - AC: `brain.recall("how did I deploy a node app?")` returns relevant past task summaries.
 - [ ] **T-3.6** Safety gate: every executor step passes through Nexus safety modes; `plan` mode = read-only exploration only.
   - AC: In `plan` mode, Brain cannot write files or run destructive shell; only inspect.

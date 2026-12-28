@@ -1,4 +1,4 @@
-# The Brain + Nexus
+# The Brain
 
 **Give any AI agent a body — voice, eyes, hands, and a shell on any computer.**
 
@@ -36,7 +36,7 @@ No inbound ports. No public IP. No vendor lock-in. Your computer stays yours.
 | **Limbs** | Shell commands with real exit codes, file read/write/list confined to roots, git status/pull/commit | `shell.exec`, `file.read`, `file.write`, `file.list`, `git.status`, `git.pull`, `git.commit` |
 | **Nervous system** | Outbound-only relay + stdio MCP server + node daemon | `nexus-relay`, `nexus-node`, `nexus-mcp` |
 | **Terminal utility** | Standalone `brain` CLI: run shell commands, execute code snippets, interactive shell | `brain run`, `brain code`, `brain shell` |
-| **Memory** | Refreshable working-memory graph: goal tree, focus task, typed links, budgeted context, search | `memory.context`, `memory.add`, `memory.complete`, `memory.link`, `memory.search`, `memory.tree`, … (`brain memory`) |
+| **Memory** | Refreshable working-memory graph: ordered n-ary task tree with depth-first priority, focus task, typed links, budgeted context, search | `memory.context`, `memory.add`, `memory.complete`, `memory.reorder`, `memory.plan`, `memory.link`, `memory.search`, `memory.tree`, … (`brain memory`) |
 | **Safety** | Modes, roots, deny-lists, approvals, audit log | Built into every node command |
 
 Native desktop actions (`computer.click`, `type`, `key`, `screenshot`, …) require `robotjs` and `screenshot-desktop` native builds; voice requires the Python audio dependencies listed in [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
@@ -106,20 +106,39 @@ Agents forget between turns. `memory.*` is a fast, local working-memory utility 
 
 **Shape of the memory**
 
-- **Tree:** every node hangs off a root `goal` via `parentId` — goals → tasks → subtasks, with facts, decisions, questions, notes, entities, and artifacts attached where they belong.
+- **Ordered n-ary tree:** every node hangs off a root `goal` via `parentId` — goals → tasks → subtasks, with facts, decisions, questions, notes, entities, and artifacts attached where they belong. Children are **priority-ordered left to right**: `order: 0` is leftmost and highest priority.
+- **Depth-first work order:** the next thing to do is the **leftmost deepest leaf**. You fully explore the leftmost branch (deepest leaf first) before moving to the second child, then the third, and so on — a whole branch is eliminated before the next begins.
+- **Auto-completing branches:** finishing a leaf marks ancestor task/subtask branches `done` as soon as their last open child finishes (goals stay open until explicitly completed).
+- **Focus:** one node is the **core task in hand**. Adding the first task takes focus; `memory.focus` switches it; completing the focus **auto-advances** to the next work item in depth-first order (leftmost deepest first), or clears when nothing is left.
 - **Graph:** typed edges (`depends_on`, `blocks`, `relates_to`, `produces`, `answers`, `supersedes`, `derived_from`, …) cross-link nodes beyond the tree.
-- **Focus:** one node is the **core task in hand**. Adding the first task takes focus; `memory.focus` switches it; completing the focus **auto-advances** to its first open child → sibling → nearest open task from the root, or clears when nothing is left.
-- **Refresh:** `memory.context` re-renders a compact, char-budgeted document (focus, root, task tree, blocked items, open questions, pinned facts/decisions, links) from the latest state on every call.
+- **Refresh:** `memory.context` re-renders a compact, char-budgeted document (focus, ordered task tree, numbered **Next up** work order, blocked items, open questions, pinned facts/decisions, links) from the latest state on every call.
+
+**Example task graph**
+
+```
+App                                  ← goal
+├─ Backend                           ← task (leftmost = first branch)
+│  ├─ Auth
+│  │  ├─ Login      ← do this first (leftmost deepest leaf)
+│  │  └─ Signup     ← then this; Auth auto-completes
+│  └─ API           ← then this; Backend auto-completes, focus moves to Frontend
+└─ Frontend
+   └─ Landing       ← last
+```
+
+Add with `position: 0` to insert at the front; `memory.reorder` moves a node to another slot or parent; `memory.plan` returns the live numbered execution order (`nextId` + `path` per item).
 
 **MCP tools** (run locally inside the MCP server — no `nodeId`, no relay round-trip):
 
 | Tool | Purpose |
 |------|---------|
 | `memory.context` | Refresh the working memory (call first each turn) |
-| `memory.add` | Add a node; `focus: true` makes it the core task |
+| `memory.add` | Add a node; `position: 0` = leftmost/highest priority; `focus: true` makes it the core task |
 | `memory.update` | Edit title/body/status/tags/kind/parent; `done` on focus advances it |
 | `memory.focus` | Set or read the core task in hand |
-| `memory.complete` | Mark done with an optional outcome note and advance focus |
+| `memory.complete` | Mark done (optionally noting the outcome); finished branches auto-complete and focus advances depth-first |
+| `memory.reorder` | Move a node among siblings (`position: 0` = leftmost) or under another parent |
+| `memory.plan` | Live depth-first work order: `nextId`, numbered leaves, paths |
 | `memory.link` / `memory.unlink` | Add/remove typed relations |
 | `memory.search` | Ranked text search with kind/status filters |
 | `memory.tree` | Indented goal/task tree plus links |
@@ -131,8 +150,12 @@ Agents forget between turns. `memory.*` is a fast, local working-memory utility 
 brain memory context --budget 4000
 brain memory add goal "Launch the product"
 brain memory add task "Write the docs" --focus
+brain memory add subtask "Draft outline" --parent <task-id> --position 0   # leftmost = first
+brain memory add subtask "Publish" --parent <task-id>
 brain memory add fact "Users want offline mode" --pinned
-brain memory complete <task-id> --note "docs merged"
+brain memory plan                    # 1. Draft outline  2. Publish
+brain memory complete <outline-id>   # focus stays on Publish; completing it completes the task branch
+brain memory reorder <publish-id> 0  # make Publish the highest priority instead
 brain memory link <from-id> <to-id> --rel depends_on
 brain memory tree
 ```

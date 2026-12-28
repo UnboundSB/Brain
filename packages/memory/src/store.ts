@@ -42,6 +42,8 @@ export interface MemoryNode {
   body: string;
   status: NodeStatus;
   parentId: string | null;
+  /** Position among siblings: 0 = leftmost = highest priority. */
+  order: number;
   tags: string[];
   pinned: boolean;
   createdAt: number;
@@ -64,7 +66,9 @@ export interface MemoryState {
   edges: MemoryEdge[];
 }
 
-export type NodePatch = Partial<Pick<MemoryNode, 'title' | 'body' | 'status' | 'kind' | 'tags' | 'pinned' | 'parentId'>>;
+export type NodePatch = Partial<
+  Pick<MemoryNode, 'title' | 'body' | 'status' | 'kind' | 'tags' | 'pinned' | 'parentId' | 'order'>
+>;
 
 type MemoryOp =
   | { op: 'node.add'; node: MemoryNode }
@@ -91,6 +95,8 @@ export interface AddInput {
   title: string;
   body?: string;
   parentId?: string | null;
+  /** Where among siblings to insert: 0 = leftmost (highest priority). Default: rightmost. */
+  position?: number;
   tags?: string[];
   status?: string;
   pinned?: boolean;
@@ -118,8 +124,16 @@ export interface FocusResult {
 
 export interface CompleteResult {
   completed: MemoryNode;
+  /** Ancestor branches that auto-completed because their last child finished. */
+  completedAncestors: MemoryNode[];
   focusId: string | null;
   focus: MemoryNode | null;
+}
+
+export interface MoveResult {
+  moved: MemoryNode;
+  /** Sibling ids under the new parent, leftmost (highest priority) first. */
+  siblings: string[];
 }
 
 export interface LinkResult {
@@ -149,6 +163,23 @@ export interface TreeResult {
   root: TreeNode | null;
   orphans: TreeNode[];
   edges: MemoryEdge[];
+  /** Remaining actionable leaves in execution order (leftmost deepest first). */
+  workOrder: WorkItem[];
+}
+
+export interface WorkItem extends MemoryNode {
+  /** 1-based rank in the execution order. */
+  position: number;
+  /** Ancestor titles from the top goal down to this node's parent. */
+  path: string;
+  focus: boolean;
+}
+
+export interface WorkOrder {
+  focusId: string | null;
+  focus: MemoryNode | null;
+  nextId: string | null;
+  items: WorkItem[];
 }
 
 export interface ContextOptions {
@@ -213,7 +244,29 @@ function normalizeState(raw: any): MemoryState {
   state.rootId = typeof raw.rootId === 'string' ? raw.rootId : null;
   if (raw.nodes && typeof raw.nodes === 'object') state.nodes = raw.nodes;
   if (Array.isArray(raw.edges)) state.edges = raw.edges;
+  ensureOrders(state);
   return state;
+}
+
+/**
+ * Backfill `order` on nodes written before ordered trees existed. Sibling groups
+ * that already carry numeric orders are left untouched; legacy groups keep their
+ * insertion (creation) order and are numbered 0..n-1 left to right.
+ */
+function ensureOrders(state: MemoryState): void {
+  const groups = new Map<string, MemoryNode[]>();
+  for (const node of Object.values(state.nodes)) {
+    const key = node.parentId ?? '';
+    const list = groups.get(key);
+    if (list) list.push(node);
+    else groups.set(key, [node]);
+  }
+  for (const group of groups.values()) {
+    if (group.every((n) => typeof n.order === 'number' && Number.isFinite(n.order))) continue;
+    group.forEach((n, index) => {
+      n.order = index;
+    });
+  }
 }
 
 function applyOp(state: MemoryState, op: MemoryOp): void {
@@ -380,6 +433,7 @@ export class MemoryStore {
       }
       this.readOffset = buf.length;
       this.consume(buf, true);
+      ensureOrders(this.state);
     } finally {
       this.reloading = false;
     }
@@ -541,12 +595,34 @@ export class MemoryStore {
     return node;
   }
 
+  private sortSiblings(list: MemoryNode[]): MemoryNode[] {
+    return list.sort(
+      (a, b) => (a.order ?? 0) - (b.order ?? 0) || a.createdAt - b.createdAt || a.id.localeCompare(b.id)
+    );
+  }
+
+  /** Children in priority order: leftmost (order 0) first. */
   private childrenOf(id: string): MemoryNode[] {
-    return Object.values(this.state.nodes).filter((n) => n.parentId === id);
+    return this.sortSiblings(Object.values(this.state.nodes).filter((n) => n.parentId === id));
+  }
+
+  private topLevelNodes(): MemoryNode[] {
+    return this.sortSiblings(
+      Object.values(this.state.nodes).filter((n) => !n.parentId || !this.state.nodes[n.parentId])
+    );
   }
 
   private isActionable(node: MemoryNode): boolean {
     return ACTIONABLE_KINDS.includes(node.kind) && (node.status === 'open' || node.status === 'active');
+  }
+
+  /** A leaf work item: non-goal, open or active, with nothing actionable below it. */
+  private isWorkItem(node: MemoryNode): boolean {
+    return (
+      node.kind !== 'goal' &&
+      ACTIONABLE_KINDS.includes(node.kind) &&
+      (node.status === 'open' || node.status === 'active')
+    );
   }
 
   private topAncestor(id: string): string {
@@ -559,68 +635,129 @@ export class MemoryStore {
     return cur?.id ?? id;
   }
 
-  /** Pick the next core task after `doneId` finishes: child → sibling → nearest open from root. */
-  private nextFocusAfter(doneId: string): MemoryNode | null {
-    const done = this.state.nodes[doneId];
-    if (!done) return null;
+  /**
+   * Depth-first execution order over the ordered n-ary tree:
+   * leftmost branch first, recurse to its deepest leaf, then the next sibling,
+   * and only when a whole branch is eliminated move to the next branch.
+   * Only leaf work items (open/active non-goal tasks, subtasks, questions) are
+   * emitted — a parent with open descendants waits for them.
+   */
+  private workItems(exclude: Set<string> = new Set(), prune: Set<string> = new Set()): MemoryNode[] {
+    const out: MemoryNode[] = [];
+    const seen = new Set<string>();
 
-    const firstActionable = (list: MemoryNode[]) =>
-      list.find((n) => n.id !== doneId && this.isActionable(n)) ?? null;
+    const markSeen = (node: MemoryNode): void => {
+      if (seen.has(node.id)) return;
+      seen.add(node.id);
+      for (const c of this.childrenOf(node.id)) markSeen(c);
+    };
 
-    // 1. Open children of the finished node.
-    const child = firstActionable(this.childrenOf(doneId));
-    if (child) return child;
+    const walk = (node: MemoryNode): void => {
+      if (seen.has(node.id)) return;
+      seen.add(node.id);
+      // Dropped and pruned branches are eliminated; skip descendants too. A
+      // done node still exposes any open descendants (manual early completion).
+      if (prune.has(node.id) || node.status === 'dropped') {
+        for (const c of this.childrenOf(node.id)) markSeen(c);
+        return;
+      }
+      const before = out.length;
+      for (const child of this.childrenOf(node.id)) walk(child);
+      if (out.length === before && !exclude.has(node.id) && this.isWorkItem(node)) out.push(node);
+    };
 
-    // 2. Siblings of the finished node, walking up the ancestors.
-    let cur: MemoryNode | undefined = done;
+    const root = this.state.rootId ? this.state.nodes[this.state.rootId] : undefined;
+    if (root) walk(root);
+    for (const n of this.topLevelNodes()) walk(n);
+    for (const n of Object.values(this.state.nodes)) walk(n);
+    return out;
+  }
+
+  private ancestorPath(node: MemoryNode): string {
+    const parts: string[] = [];
+    const seen = new Set<string>([node.id]);
+    let cur = node.parentId ? this.state.nodes[node.parentId] : undefined;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      parts.push(cur.title);
+      cur = cur.parentId ? this.state.nodes[cur.parentId] : undefined;
+    }
+    return parts.reverse().join(' › ');
+  }
+
+  /**
+   * Mark ancestor task/subtask branches done when their last open child finishes.
+   * Goal containers stay open until explicitly completed.
+   */
+  private completionOps(id: string, now: number): { ops: MemoryOp[]; completedIds: Set<string> } {
+    const ops: MemoryOp[] = [];
+    const completedIds = new Set<string>([id]);
+    let cur: MemoryNode | undefined = this.state.nodes[id];
+
     while (cur && cur.parentId) {
       const parent: MemoryNode | undefined = this.state.nodes[cur.parentId];
       if (!parent) break;
-      const siblings = this.childrenOf(parent.id);
-      const at = siblings.findIndex((n) => n.id === cur!.id);
-      const after = firstActionable(siblings.slice(at + 1));
-      if (after) return after;
-      const before = firstActionable(siblings.slice(0, Math.max(at, 0)));
-      if (before) return before;
+      const allChildrenDone = this.childrenOf(parent.id).every(
+        (c) => completedIds.has(c.id) || c.status === 'done' || c.status === 'dropped'
+      );
+      if (!allChildrenDone) break;
+      if (parent.kind !== 'task' && parent.kind !== 'subtask') break;
+      if (parent.status === 'open' || parent.status === 'active') {
+        ops.push({ op: 'node.update', id: parent.id, patch: { status: 'done' }, at: now });
+        completedIds.add(parent.id);
+      } else if (parent.status === 'done') {
+        completedIds.add(parent.id);
+      } else {
+        break;
+      }
       cur = parent;
     }
-
-    // 3. Breadth-first from the root: nearest open task to the goal wins.
-    const start = this.state.rootId && this.state.nodes[this.state.rootId] ? this.state.rootId : null;
-    const queue: string[] = [];
-    if (start) {
-      queue.push(start);
-    } else {
-      for (const n of Object.values(this.state.nodes)) {
-        if (!n.parentId || !this.state.nodes[n.parentId]) queue.push(n.id);
-      }
-    }
-    const visited = new Set<string>();
-    while (queue.length > 0) {
-      const id = queue.shift()!;
-      if (visited.has(id)) continue;
-      visited.add(id);
-      const node = this.state.nodes[id];
-      if (!node) continue;
-      // Goal nodes are containers, not next-step items — never fall back to a goal.
-      if (id !== doneId && node.kind !== 'goal' && this.isActionable(node)) return node;
-      for (const c of this.childrenOf(id)) queue.push(c.id);
-    }
-    return null;
+    return { ops, completedIds };
   }
 
-  private advanceFocusOps(doneId: string): { ops: MemoryOp[]; next: MemoryNode | null } {
-    const next = this.nextFocusAfter(doneId);
+  /**
+   * Move a work item into progress: mark it active (if open) and mark its open
+   * task/subtask ancestors active too, so the whole branch in progress is visible.
+   * Goal containers stay open.
+   */
+  private activateLineageOps(node: MemoryNode, now: number): MemoryOp[] {
     const ops: MemoryOp[] = [];
-    if (next) {
-      if (next.status === 'open') {
-        ops.push({ op: 'node.update', id: next.id, patch: { status: 'active' }, at: Date.now() });
+    const seen = new Set<string>();
+    let cur: MemoryNode | undefined = node;
+    while (cur && !seen.has(cur.id)) {
+      seen.add(cur.id);
+      if (
+        cur.kind !== 'goal' &&
+        cur.status === 'open' &&
+        (cur.id === node.id || cur.kind === 'task' || cur.kind === 'subtask')
+      ) {
+        ops.push({ op: 'node.update', id: cur.id, patch: { status: 'active' }, at: now });
       }
-      ops.push({ op: 'focus', id: next.id });
-    } else {
-      ops.push({ op: 'focus', id: null });
+      cur = cur.parentId ? this.state.nodes[cur.parentId] : undefined;
     }
+    return ops;
+  }
+
+  /** After completions, focus moves to the leftmost deepest remaining work item. */
+  private focusAdvanceOps(
+    completedIds: Set<string>,
+    now: number,
+    prune: Set<string> = new Set()
+  ): { ops: MemoryOp[]; next: MemoryNode | null } {
+    const next = this.workItems(completedIds, prune)[0] ?? null;
+    if (!next) return { ops: [{ op: 'focus', id: null }], next: null };
+    const ops: MemoryOp[] = this.activateLineageOps(next, now);
+    ops.push({ op: 'focus', id: next.id });
     return { ops, next };
+  }
+
+  /** Emit order-fix ops so a sibling list is numbered 0..n-1 left to right. */
+  private orderOps(nodes: MemoryNode[], now: number): MemoryOp[] {
+    const ops: MemoryOp[] = [];
+    nodes.forEach((n, index) => {
+      if (n.order !== index) ops.push({ op: 'node.update', id: n.id, patch: { order: index }, at: now });
+    });
+    return ops;
   }
 
   private demotePreviousFocusOps(previousId: string | null, newFocusId: string | null): MemoryOp[] {
@@ -667,6 +804,15 @@ export class MemoryStore {
       if (parentId === id) parentId = null;
     }
 
+    // Position among siblings: left = higher priority. Default is rightmost;
+    // pass position: 0 to insert as the new leftmost / highest-priority child.
+    const siblings = parentId ? this.childrenOf(parentId) : this.topLevelNodes();
+    let insertAt = siblings.length;
+    if (input.position !== undefined) {
+      if (!Number.isFinite(input.position)) throw new Error('position must be a finite number');
+      insertAt = Math.max(0, Math.min(siblings.length, Math.floor(input.position)));
+    }
+
     // A newly added task takes over the focus when nothing is in hand yet, when
     // the focus is only the goal container, or when the focus is not an active
     // work item (done/dropped/informational). Adding under an active task keeps
@@ -689,6 +835,7 @@ export class MemoryStore {
       body,
       status: finalStatus,
       parentId,
+      order: insertAt,
       tags,
       pinned: Boolean(input.pinned),
       createdAt: now,
@@ -696,6 +843,10 @@ export class MemoryStore {
     };
 
     const ops: MemoryOp[] = [{ op: 'node.add', node }];
+    // Shift existing siblings right to make room for an inserted node.
+    for (const sib of siblings.slice(insertAt)) {
+      ops.push({ op: 'node.update', id: sib.id, patch: { order: sib.order + 1 }, at: now });
+    }
 
     if (shouldFocus) {
       const prevId = this.state.focusId;
@@ -781,14 +932,48 @@ export class MemoryStore {
     }
 
     const now = Date.now();
-    const ops: MemoryOp[] = [{ op: 'node.update', id, patch: clean, at: now }];
+    const ops: MemoryOp[] = [];
+
+    // Reparenting via update appends the node as the rightmost child of its new parent.
+    const movedParent = clean.parentId !== undefined && clean.parentId !== node.parentId;
+    if (movedParent) {
+      const newParentId = clean.parentId ?? null;
+      const newSiblings = newParentId
+        ? this.childrenOf(newParentId).filter((n) => n.id !== id)
+        : this.topLevelNodes().filter((n) => n.id !== id);
+      clean.order = newSiblings.length;
+    }
+
+    ops.push({ op: 'node.update', id, patch: clean, at: now });
+
+    if (movedParent) {
+      const oldSiblings = node.parentId
+        ? this.childrenOf(node.parentId).filter((n) => n.id !== id)
+        : this.topLevelNodes().filter((n) => n.id !== id);
+      const newParentId = clean.parentId ?? null;
+      const newSiblings = newParentId
+        ? this.childrenOf(newParentId).filter((n) => n.id !== id)
+        : this.topLevelNodes().filter((n) => n.id !== id);
+      ops.push(...this.orderOps(oldSiblings, now));
+      ops.push(...this.orderOps(newSiblings, now));
+    }
+
     if (!this.state.rootId && clean.parentId === null) {
       ops.push({ op: 'root', id });
     }
 
     const becameDone = clean.status === 'done' && node.status !== 'done';
-    if (becameDone && this.state.focusId === id) {
-      const adv = this.advanceFocusOps(id);
+    const becameDropped = clean.status === 'dropped' && node.status !== 'dropped';
+    if (becameDone) {
+      const comp = this.completionOps(id, now);
+      ops.push(...comp.ops);
+      if (this.state.focusId && comp.completedIds.has(this.state.focusId)) {
+        const adv = this.focusAdvanceOps(comp.completedIds, now);
+        ops.push(...adv.ops);
+      }
+    } else if (becameDropped && this.state.focusId === id) {
+      // A dropped branch is eliminated too: focus moves to the next work item.
+      const adv = this.focusAdvanceOps(new Set([id]), now, new Set([id]));
       ops.push(...adv.ops);
     }
 
@@ -830,7 +1015,12 @@ export class MemoryStore {
     return { focusId: id, focus: clone(this.state.nodes[id]), previousId };
   }
 
-  /** Mark a node done, optionally append an outcome note, and advance focus if it was the core task. */
+  /**
+   * Mark a node done, optionally append an outcome note. If it was the core task
+   * (or an ancestor branch auto-completes with it), focus advances to the next
+   * work item in depth-first priority order. Ancestor tasks/subtasks whose last
+   * open child finishes are marked done automatically.
+   */
   complete(id: string, note?: string): CompleteResult {
     this.sync();
     const node = this.requireNode(id);
@@ -843,47 +1033,67 @@ export class MemoryStore {
       const cleanNote = String(note).trim();
       patch.body = node.body ? `${node.body}\n${cleanNote}` : cleanNote;
     }
+    const newlyCompleted = node.status !== 'done';
     if (Object.keys(patch).length > 0) {
       ops.push({ op: 'node.update', id, patch, at: now });
     }
-    if (this.state.focusId === id && node.status !== 'done') {
-      const adv = this.advanceFocusOps(id);
-      ops.push(...adv.ops);
+
+    const ancestorIds: string[] = [];
+    if (newlyCompleted) {
+      const comp = this.completionOps(id, now);
+      ops.push(...comp.ops);
+      for (const op of comp.ops) if (op.op === 'node.update') ancestorIds.push(op.id);
+      if (this.state.focusId && comp.completedIds.has(this.state.focusId)) {
+        const adv = this.focusAdvanceOps(comp.completedIds, now);
+        ops.push(...adv.ops);
+      }
     }
 
     if (ops.length > 0) this.writeOps(ops);
     const focusId = this.state.focusId;
     return {
       completed: clone(this.state.nodes[id]),
+      completedAncestors: ancestorIds.map((aid) => clone(this.state.nodes[aid])).filter(Boolean),
       focusId,
       focus: focusId ? clone(this.state.nodes[focusId] ?? null) : null,
     };
   }
 
-  /** Remove a node. Its children reattach to its parent; incident edges are deleted. */
+  /**
+   * Remove a node. Its children reattach to its parent (appended rightmost);
+   * incident edges are deleted and focus advances if needed.
+   */
   remove(id: string): { removed: MemoryNode; focusId: string | null; focus: MemoryNode | null; rootId: string | null } {
     this.sync();
     const node = this.requireNode(id);
     const now = Date.now();
     const ops: MemoryOp[] = [];
 
-    for (const child of this.childrenOf(id)) {
-      ops.push({ op: 'node.update', id: child.id, patch: { parentId: node.parentId }, at: now });
+    const children = this.childrenOf(id);
+    const targetSiblings = (node.parentId ? this.childrenOf(node.parentId) : this.topLevelNodes()).filter(
+      (n) => n.id !== id
+    );
+    let nextOrder = targetSiblings.length;
+    for (const child of children) {
+      ops.push({
+        op: 'node.update',
+        id: child.id,
+        patch: { parentId: node.parentId, order: nextOrder++ },
+        at: now,
+      });
     }
 
     let nextFocusOps: MemoryOp[] = [];
     if (this.state.focusId === id) {
-      const adv = this.advanceFocusOps(id);
+      const adv = this.focusAdvanceOps(new Set([id]), now);
       nextFocusOps = adv.ops.filter((op) => op.op !== 'focus' || op.id !== id);
     }
 
     if (this.state.rootId === id) {
       let nextRoot: string | null = node.parentId;
       if (!nextRoot) {
-        const fallback = Object.values(this.state.nodes).find(
-          (n) => n.id !== id && (!n.parentId || n.parentId === id)
-        );
-        nextRoot = fallback?.id ?? null;
+        const first = targetSiblings[0] ?? children[0];
+        nextRoot = first ? first.id : null;
       }
       ops.push({ op: 'root', id: nextRoot });
     }
@@ -899,6 +1109,60 @@ export class MemoryStore {
       focus: focusId ? clone(this.state.nodes[focusId] ?? null) : null,
       rootId: this.state.rootId,
     };
+  }
+
+  /**
+   * Move a node among its siblings (0 = leftmost / highest priority), optionally
+   * under a different parent. Sibling orders are renumbered 0..n-1.
+   */
+  reorder(id: string, position: number, parentId?: string | null): MoveResult {
+    this.sync();
+    const node = this.requireNode(id);
+    if (!Number.isFinite(position)) throw new Error('position must be a finite number');
+    const targetParentId = parentId === undefined ? node.parentId : parentId;
+
+    if (targetParentId !== null) {
+      this.requireNode(targetParentId);
+      if (targetParentId === id) throw new Error('A node cannot be its own parent');
+      let cur: string | null | undefined = targetParentId;
+      while (cur) {
+        if (cur === id) throw new Error('Moving under that parent would create a cycle');
+        cur = this.state.nodes[cur]?.parentId ?? null;
+      }
+    }
+
+    const now = Date.now();
+    const ops: MemoryOp[] = [];
+    const oldParentId = node.parentId;
+    const movedParent = targetParentId !== oldParentId;
+
+    if (movedParent) {
+      const oldSiblings = (oldParentId ? this.childrenOf(oldParentId) : this.topLevelNodes()).filter(
+        (n) => n.id !== id
+      );
+      ops.push(...this.orderOps(oldSiblings, now));
+    }
+
+    const newSiblings = (targetParentId ? this.childrenOf(targetParentId) : this.topLevelNodes()).filter(
+      (n) => n.id !== id
+    );
+    const index = Math.max(0, Math.min(newSiblings.length, Math.floor(position)));
+    newSiblings.splice(index, 0, node);
+
+    for (let i = 0; i < newSiblings.length; i++) {
+      const n = newSiblings[i];
+      if (n.id === id) {
+        const patch: NodePatch = {};
+        if (n.order !== i) patch.order = i;
+        if (movedParent) patch.parentId = targetParentId;
+        if (Object.keys(patch).length > 0) ops.push({ op: 'node.update', id, patch, at: now });
+      } else if (n.order !== i) {
+        ops.push({ op: 'node.update', id: n.id, patch: { order: i }, at: now });
+      }
+    }
+
+    if (ops.length > 0) this.writeOps(ops);
+    return { moved: clone(this.state.nodes[id]), siblings: newSiblings.map((n) => n.id) };
   }
 
   /* ---------------------------------------------------------------- */
@@ -994,6 +1258,31 @@ export class MemoryStore {
     return clone(Object.values(this.state.nodes));
   }
 
+  private computeWorkOrder(): WorkOrder {
+    const focusId = this.state.focusId;
+    const items: WorkItem[] = this.workItems().map((n, i) => ({
+      ...clone(n),
+      position: i + 1,
+      path: this.ancestorPath(n),
+      focus: n.id === focusId,
+    }));
+    return {
+      focusId,
+      focus: focusId && this.state.nodes[focusId] ? clone(this.state.nodes[focusId]) : null,
+      nextId: items[0]?.id ?? null,
+      items,
+    };
+  }
+
+  /**
+   * Current execution order: actionable leaves in depth-first priority order —
+   * leftmost deepest first, branch by branch. `nextId` is what should be done next.
+   */
+  workOrder(): WorkOrder {
+    this.sync();
+    return this.computeWorkOrder();
+  }
+
   tree(rootId?: string | null, depth = 5, includeDone = true): TreeResult {
     this.sync();
     const state = this.state;
@@ -1024,12 +1313,10 @@ export class MemoryStore {
     }
 
     const orphans: TreeNode[] = [];
-    for (const n of Object.values(state.nodes)) {
+    for (const n of this.topLevelNodes()) {
       if (seen.has(n.id)) continue;
-      if (!n.parentId || !state.nodes[n.parentId]) {
-        seen.add(n.id);
-        orphans.push(build(n, 0, seen));
-      }
+      seen.add(n.id);
+      orphans.push(build(n, 0, seen));
     }
 
     const included = new Set<string>();
@@ -1045,6 +1332,7 @@ export class MemoryStore {
       root,
       orphans,
       edges: clone(state.edges.filter((e) => included.has(e.from) && included.has(e.to))),
+      workOrder: this.computeWorkOrder().items,
     };
   }
 
@@ -1131,7 +1419,7 @@ export class MemoryStore {
     const treeRootId = state.rootId ?? (state.focusId ? this.topAncestor(state.focusId) : undefined);
     if (treeRootId && state.nodes[treeRootId]) {
       push('');
-      push('## Task tree');
+      push('## Task tree (left = first)');
       const seen = new Set<string>();
       const render = (node: MemoryNode, level: number): void => {
         if (seen.has(node.id) || level > maxDepth) return;
@@ -1164,6 +1452,25 @@ export class MemoryStore {
       if (state.focusId && !seen.has(state.focusId) && state.nodes[state.focusId]) {
         push('  (focus outside this tree)');
         push(`  - [${state.focusId}] ${state.nodes[state.focusId].title} (${state.nodes[state.focusId].status}) ●`);
+      }
+    }
+
+    // --- Next up: depth-first work order ---------------------------------
+    const work = this.workItems();
+    if (work.length > 0) {
+      push('');
+      push('## Next up (leftmost deepest first)');
+      const maxItems = 12;
+      for (let i = 0; i < work.length && i < maxItems; i++) {
+        const n = work[i];
+        const rawPath = this.ancestorPath(n);
+        const pathText = rawPath.length > 120 ? rawPath.slice(0, 117) + '...' : rawPath;
+        const marker = n.id === state.focusId ? ' ●' : '';
+        const suffix = pathText ? ` — ${pathText}` : '';
+        if (!push(`${i + 1}. [${n.id}] ${n.title} (${n.status})${marker}${suffix}`)) break;
+      }
+      if (work.length > maxItems) {
+        push(`… ${work.length - maxItems} more work items (use memory.plan)`);
       }
     }
 

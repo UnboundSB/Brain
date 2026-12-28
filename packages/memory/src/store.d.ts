@@ -25,6 +25,8 @@ export interface MemoryNode {
     body: string;
     status: NodeStatus;
     parentId: string | null;
+    /** Position among siblings: 0 = leftmost = highest priority. */
+    order: number;
     tags: string[];
     pinned: boolean;
     createdAt: number;
@@ -44,7 +46,7 @@ export interface MemoryState {
     nodes: Record<string, MemoryNode>;
     edges: MemoryEdge[];
 }
-export type NodePatch = Partial<Pick<MemoryNode, 'title' | 'body' | 'status' | 'kind' | 'tags' | 'pinned' | 'parentId'>>;
+export type NodePatch = Partial<Pick<MemoryNode, 'title' | 'body' | 'status' | 'kind' | 'tags' | 'pinned' | 'parentId' | 'order'>>;
 export interface MemoryStoreOptions {
     /** Path to the JSONL memory file. Defaults to defaultMemoryFile(). */
     file?: string;
@@ -58,6 +60,8 @@ export interface AddInput {
     title: string;
     body?: string;
     parentId?: string | null;
+    /** Where among siblings to insert: 0 = leftmost (highest priority). Default: rightmost. */
+    position?: number;
     tags?: string[];
     status?: string;
     pinned?: boolean;
@@ -81,8 +85,15 @@ export interface FocusResult {
 }
 export interface CompleteResult {
     completed: MemoryNode;
+    /** Ancestor branches that auto-completed because their last child finished. */
+    completedAncestors: MemoryNode[];
     focusId: string | null;
     focus: MemoryNode | null;
+}
+export interface MoveResult {
+    moved: MemoryNode;
+    /** Sibling ids under the new parent, leftmost (highest priority) first. */
+    siblings: string[];
 }
 export interface LinkResult {
     edge: MemoryEdge;
@@ -107,6 +118,21 @@ export interface TreeResult {
     root: TreeNode | null;
     orphans: TreeNode[];
     edges: MemoryEdge[];
+    /** Remaining actionable leaves in execution order (leftmost deepest first). */
+    workOrder: WorkItem[];
+}
+export interface WorkItem extends MemoryNode {
+    /** 1-based rank in the execution order. */
+    position: number;
+    /** Ancestor titles from the top goal down to this node's parent. */
+    path: string;
+    focus: boolean;
+}
+export interface WorkOrder {
+    focusId: string | null;
+    focus: MemoryNode | null;
+    nextId: string | null;
+    items: WorkItem[];
 }
 export interface ContextOptions {
     /** Soft character budget for the rendered text. Default 6000. */
@@ -163,27 +189,66 @@ export declare class MemoryStore {
     compact(): void;
     private newId;
     private requireNode;
+    private sortSiblings;
+    /** Children in priority order: leftmost (order 0) first. */
     private childrenOf;
+    private topLevelNodes;
     private isActionable;
+    /** A leaf work item: non-goal, open or active, with nothing actionable below it. */
+    private isWorkItem;
     private topAncestor;
-    /** Pick the next core task after `doneId` finishes: child → sibling → nearest open from root. */
-    private nextFocusAfter;
-    private advanceFocusOps;
+    /**
+     * Depth-first execution order over the ordered n-ary tree:
+     * leftmost branch first, recurse to its deepest leaf, then the next sibling,
+     * and only when a whole branch is eliminated move to the next branch.
+     * Only leaf work items (open/active non-goal tasks, subtasks, questions) are
+     * emitted — a parent with open descendants waits for them.
+     */
+    private workItems;
+    private ancestorPath;
+    /**
+     * Mark ancestor task/subtask branches done when their last open child finishes.
+     * Goal containers stay open until explicitly completed.
+     */
+    private completionOps;
+    /**
+     * Move a work item into progress: mark it active (if open) and mark its open
+     * task/subtask ancestors active too, so the whole branch in progress is visible.
+     * Goal containers stay open.
+     */
+    private activateLineageOps;
+    /** After completions, focus moves to the leftmost deepest remaining work item. */
+    private focusAdvanceOps;
+    /** Emit order-fix ops so a sibling list is numbered 0..n-1 left to right. */
+    private orderOps;
     private demotePreviousFocusOps;
     add(input: AddInput): AddResult;
     get(id: string): MemoryNode | null;
     update(id: string, patch: NodePatch): UpdateResult;
     /** Set (or read, when id is omitted) the core task in hand. */
     focus(id?: string | null): FocusResult;
-    /** Mark a node done, optionally append an outcome note, and advance focus if it was the core task. */
+    /**
+     * Mark a node done, optionally append an outcome note. If it was the core task
+     * (or an ancestor branch auto-completes with it), focus advances to the next
+     * work item in depth-first priority order. Ancestor tasks/subtasks whose last
+     * open child finishes are marked done automatically.
+     */
     complete(id: string, note?: string): CompleteResult;
-    /** Remove a node. Its children reattach to its parent; incident edges are deleted. */
+    /**
+     * Remove a node. Its children reattach to its parent (appended rightmost);
+     * incident edges are deleted and focus advances if needed.
+     */
     remove(id: string): {
         removed: MemoryNode;
         focusId: string | null;
         focus: MemoryNode | null;
         rootId: string | null;
     };
+    /**
+     * Move a node among its siblings (0 = leftmost / highest priority), optionally
+     * under a different parent. Sibling orders are renumbered 0..n-1.
+     */
+    reorder(id: string, position: number, parentId?: string | null): MoveResult;
     link(from: string, to: string, rel?: string, note?: string): LinkResult;
     unlink(from: string, to: string, rel?: string): {
         removed: number;
@@ -191,6 +256,12 @@ export declare class MemoryStore {
     edgesFor(id: string): MemoryEdge[];
     search(query: string, opts?: SearchOptions): SearchHit[];
     listAll(): MemoryNode[];
+    private computeWorkOrder;
+    /**
+     * Current execution order: actionable leaves in depth-first priority order —
+     * leftmost deepest first, branch by branch. `nextId` is what should be done next.
+     */
+    workOrder(): WorkOrder;
     tree(rootId?: string | null, depth?: number, includeDone?: boolean): TreeResult;
     stats(): StatsResult;
     /** Render a compact, budgeted working-memory document for prompt injection. */

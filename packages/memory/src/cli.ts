@@ -33,14 +33,20 @@ Usage:
 Commands:
   context   [--budget N] [--depth N] [--include-done] [--json]
             Print the refreshed working memory (focus, task tree, blockers, key facts)
-  add <kind> <title...> [--body TEXT] [--parent ID] [--tags a,b] [--status S]
-                        [--pinned] [--focus]
-            Add a node (goal, task, subtask, fact, decision, question, note, entity, artifact)
+  add <kind> <title...> [--body TEXT] [--parent ID] [--position N] [--tags a,b]
+                        [--status S] [--pinned] [--focus]
+            Add a node (goal, task, subtask, fact, decision, question, note, entity, artifact).
+            --position 0 inserts as the leftmost / highest-priority sibling (default: rightmost)
   update <id> [--title TEXT] [--body TEXT] [--status S] [--tags a,b]
               [--kind K] [--pinned true|false] [--parent ID|null]
   focus [id]        Set the core task in hand (or print the current one)
   complete <id> [--note TEXT]
-            Mark a node done; if it was the focus, focus auto-advances
+            Mark a node done; finished ancestor branches auto-complete; if it was the
+            focus, focus advances to the leftmost deepest remaining work item
+  reorder <id> <position> [--parent ID|null]
+            Move a node among its siblings (0 = leftmost / highest priority) or to another parent
+  plan [--json]
+            Print the depth-first work order: leftmost deepest leaf first, branch by branch
   link <from> <to> [--rel REL] [--note TEXT]
             Add a typed relation (depends_on, blocks, relates_to, produces, answers, ...)
   unlink <from> <to> [--rel REL]
@@ -183,7 +189,7 @@ export async function runMemoryCli(
       case 'add': {
         const { rest, flags } = parseArgs(
           args,
-          ['body', 'parent', 'tags', 'status'],
+          ['body', 'parent', 'position', 'tags', 'status'],
           ['pinned', 'focus', 'help']
         );
         const kind = rest.shift();
@@ -197,6 +203,7 @@ export async function runMemoryCli(
           title,
           body: flags.body !== undefined ? String(flags.body) : undefined,
           parentId: flags.parent !== undefined ? String(flags.parent) : undefined,
+          position: num(flags.position, 'position'),
           tags: splitTags(flags.tags),
           status: flags.status !== undefined ? String(flags.status) : undefined,
           pinned: Boolean(flags.pinned),
@@ -246,6 +253,45 @@ export async function runMemoryCli(
           return 2;
         }
         out(json(store.complete(id, flags.note !== undefined ? String(flags.note) : undefined)));
+        return 0;
+      }
+
+      case 'reorder': {
+        const { rest, flags } = parseArgs(args, ['parent'], ['help']);
+        const [id, positionRaw] = rest;
+        const position = Number(positionRaw);
+        if (!id || positionRaw === undefined || !Number.isFinite(position)) {
+          err('usage: brain memory reorder <id> <position> [--parent ID|null]\n');
+          return 2;
+        }
+        const parentId =
+          flags.parent === undefined ? undefined : flags.parent === 'null' ? null : String(flags.parent);
+        out(json(store.reorder(id, position, parentId)));
+        return 0;
+      }
+
+      case 'plan': {
+        const { flags } = parseArgs(args, [], ['json', 'help']);
+        const order = store.workOrder();
+        if (flags.json) {
+          out(json(order));
+        } else {
+          const lines: string[] = [];
+          lines.push(`FOCUS  ${order.focus ? `[${order.focus.id}] ${order.focus.title}` : '(none)'}`);
+          lines.push(`NEXT   ${order.nextId ? `[${order.nextId}]` : '(nothing open)'}`);
+          if (order.items.length === 0) {
+            lines.push('(no open work items)');
+          } else {
+            for (const item of order.items) {
+              const marker = item.focus ? ' ●' : '';
+              const suffix = item.path ? `  — ${item.path}` : '';
+              lines.push(
+                `${String(item.position).padStart(2)}. [${item.id}] ${item.title} (${item.kind} · ${item.status})${marker}${suffix}`
+              );
+            }
+          }
+          out(lines.join('\n') + '\n');
+        }
         return 0;
       }
 

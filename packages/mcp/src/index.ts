@@ -54,7 +54,7 @@ const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Reco
   {
     name: 'memory.context',
     description:
-      'Refresh and return the agent\u2019s live working memory: current focus task, goal tree, blockers, open questions, key facts/decisions, and links. Call this first every turn (or after updates) to reload state.',
+      'Refresh and return the agent\u2019s live working memory: current focus task, ordered goal tree (left = highest priority), numbered Next up work order (depth-first: leftmost deepest leaf first), blockers, open questions, key facts/decisions, and links. Call this first every turn (or after updates) to reload state.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -67,7 +67,7 @@ const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Reco
   {
     name: 'memory.add',
     description:
-      'Add a node to the memory graph. Kinds: goal, task, subtask, fact, decision, question, note, entity, artifact. New nodes attach under the current focus by default; set focus:true to make it the core task in hand.',
+      'Add a node to the ordered n-ary memory tree. Kinds: goal, task, subtask, fact, decision, question, note, entity, artifact. Children are priority-ordered left to right: position 0 is leftmost and done first; default appends rightmost. New nodes attach under the current focus by default; set focus:true to make it the core task in hand.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -75,6 +75,7 @@ const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Reco
         title: { type: 'string' },
         body: { type: 'string' },
         parentId: { type: 'string', description: 'Parent node id (defaults to current focus / root)' },
+        position: { type: 'number', description: 'Sibling slot, 0 = leftmost / highest priority (default: rightmost)' },
         tags: { type: 'array', items: { type: 'string' } },
         status: { type: 'string', description: 'open, active, done, blocked, dropped' },
         pinned: { type: 'boolean' },
@@ -82,6 +83,26 @@ const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Reco
       },
       required: ['kind', 'title'],
     },
+  },
+  {
+    name: 'memory.reorder',
+    description:
+      'Move a node among its siblings: position 0 is leftmost / highest priority (explored first). Optionally pass parentId to move it under another parent at that position. Siblings are renumbered left to right.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string' },
+        position: { type: 'number', description: '0-based slot among siblings (0 = leftmost / first)' },
+        parentId: { type: ['string', 'null'], description: 'Optional new parent (omit to keep current parent)' },
+      },
+      required: ['id', 'position'],
+    },
+  },
+  {
+    name: 'memory.plan',
+    description:
+      'Return the live task-graph execution order: open/active leaf work items in depth-first priority order (leftmost branch first, deepest leaf first, then the next branch). Includes nextId, focus, and each item\u2019s position, path, and focus flag.',
+    inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'memory.update',
@@ -114,7 +135,7 @@ const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Reco
   {
     name: 'memory.complete',
     description:
-      'Mark a node done, optionally append an outcome note, and auto-advance focus if it was the core task (open child \u2192 sibling \u2192 nearest open task from the root).',
+      'Mark a node done and optionally append an outcome note. Ancestor task/subtask branches auto-complete when their last open child finishes. If the focus (or an auto-completed ancestor) finished, focus advances to the next work item in depth-first priority order (leftmost deepest leaf first).',
     inputSchema: {
       type: 'object',
       properties: {
@@ -278,6 +299,7 @@ class NexusMcp {
             title: str(a.title),
             body: optStr(a.body),
             parentId: a.parentId === null ? null : optStr(a.parentId),
+            position: optNum(a.position),
             tags: optTags(a.tags),
             status: optStr(a.status),
             pinned: a.pinned === true,
@@ -297,6 +319,16 @@ class NexusMcp {
           break;
         case 'memory.complete':
           payload = store.complete(str(a.id), optStr(a.note));
+          break;
+        case 'memory.reorder': {
+          const position = optNum(a.position);
+          if (position === undefined) throw new Error('position is required');
+          const parentId = a.parentId === null ? null : optStr(a.parentId);
+          payload = store.reorder(str(a.id), position, parentId);
+          break;
+        }
+        case 'memory.plan':
+          payload = store.workOrder();
           break;
         case 'memory.link':
           payload = store.link(str(a.from), str(a.to), optStr(a.rel) ?? 'relates_to', optStr(a.note));

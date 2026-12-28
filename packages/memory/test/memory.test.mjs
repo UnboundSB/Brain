@@ -109,7 +109,7 @@ test('focus(id) demotes previous active focus; focus() reads current; focus on d
   const store = makeStore();
   const goal = store.add({ kind: 'goal', title: 'Goal' });
   const a = store.add({ kind: 'task', title: 'A', focus: true });
-  const b = store.add({ kind: 'task', title: 'B' });
+  const b = store.add({ kind: 'task', title: 'B', parentId: goal.node.id });
 
   const set = store.focus(b.node.id);
   assert.equal(set.focusId, b.node.id);
@@ -307,11 +307,11 @@ test('context is budgeted, compact, and includes focus, tree, questions, pins', 
   const goal = store.add({ kind: 'goal', title: 'Launch Brain' });
   const task = store.add({ kind: 'task', title: 'Build memory', body: 'Focus body details', focus: true });
   const done = store.add({ kind: 'subtask', title: 'Old done thing', parentId: task.node.id });
-  store.complete(done.node.id);
   store.add({ kind: 'question', title: 'Which STT backend?', body: 'whisper vs cloud' });
   store.add({ kind: 'decision', title: 'Use JSONL journal', body: 'append-only, replay on load', pinned: true });
   const fact = store.add({ kind: 'fact', title: 'Node 26 is installed' });
   store.add({ kind: 'entity', title: 'Relay', body: 'ws://localhost:8080' });
+  store.complete(done.node.id); // parent stays active because other children are open
 
   const ctx = store.context();
   assert.equal(ctx.focusId, task.node.id);
@@ -380,14 +380,179 @@ test('formatTree renders indentation, focus marker, and links', () => {
   store.add({ kind: 'goal', title: 'Goal' });
   const t = store.add({ kind: 'task', title: 'Task', focus: true });
   const done = store.add({ kind: 'subtask', title: 'Done child' });
+  store.add({ kind: 'subtask', title: 'Open child' }); // keeps Task active when Done child finishes
   store.complete(done.node.id);
   const result = store.tree(undefined, 1);
   const text = formatTree(result, store.focus().focusId);
   assert.match(text, /\[goal-[a-z0-9]+\] Goal \(goal · open\)/);
   assert.match(text, /  - \[task-[a-z0-9]+\] Task \(task · active\) ●/);
-  assert.match(text, /\(\+1 children\)/); // depth 1 hides the child but flags it
+  assert.match(text, /\(\+2 children\)/); // depth 1 hides the children but flags them
   assert.equal(result.root.children[0].children.length, 0);
   assert.equal(store.focus().focusId, t.node.id);
+});
+
+test('ordered n-ary tree: depth-first order takes the leftmost deepest leaf first, branch by branch', () => {
+  const store = makeStore();
+  const goal = store.add({ kind: 'goal', title: 'App' });
+  const backend = store.add({ kind: 'task', title: 'Backend', parentId: goal.node.id });
+  const auth = store.add({ kind: 'subtask', title: 'Auth', parentId: backend.node.id });
+  const login = store.add({ kind: 'subtask', title: 'Login', parentId: auth.node.id });
+  const signup = store.add({ kind: 'subtask', title: 'Signup', parentId: auth.node.id });
+  const api = store.add({ kind: 'subtask', title: 'API', parentId: backend.node.id });
+  const frontend = store.add({ kind: 'task', title: 'Frontend', parentId: goal.node.id });
+  const landing = store.add({ kind: 'subtask', title: 'Landing', parentId: frontend.node.id });
+
+  // Children are kept in insertion order (leftmost = added first).
+  assert.deepEqual(
+    store.tree().root.children.map((c) => c.title),
+    ['Backend', 'Frontend']
+  );
+
+  const order = store.workOrder();
+  assert.deepEqual(
+    order.items.map((i) => i.title),
+    ['Login', 'Signup', 'API', 'Landing']
+  );
+  assert.equal(order.nextId, login.node.id);
+  assert.equal(order.items[0].position, 1);
+  assert.equal(order.items[0].path, 'App › Backend › Auth');
+  assert.equal(order.items[1].path, 'App › Backend › Auth');
+  assert.equal(order.items[2].path, 'App › Backend');
+  assert.equal(order.items[3].path, 'App › Frontend');
+
+  // Focus starts on Backend (active task in hand, not a leaf).
+  assert.equal(store.focus().focusId, backend.node.id);
+
+  // Walking the leftmost branch: Login -> Signup (Auth auto-completes) -> API (Backend auto-completes, focus moves to Frontend's leaf Landing).
+  let res = store.complete(login.node.id);
+  assert.deepEqual(res.completedAncestors.map((n) => n.title), []);
+  assert.equal(res.focusId, backend.node.id);
+
+  res = store.complete(signup.node.id);
+  assert.deepEqual(res.completedAncestors.map((n) => n.title), ['Auth']);
+  assert.equal(store.get(auth.node.id).status, 'done');
+  assert.equal(store.get(backend.node.id).status, 'active'); // API still open
+  assert.equal(res.focusId, backend.node.id);
+
+  res = store.complete(api.node.id);
+  assert.deepEqual(res.completedAncestors.map((n) => n.title), ['Backend']);
+  assert.equal(store.get(backend.node.id).status, 'done');
+  assert.equal(res.focusId, landing.node.id); // second branch takes over
+  assert.equal(store.get(landing.node.id).status, 'active');
+  assert.equal(store.get(frontend.node.id).status, 'active');
+
+  res = store.complete(landing.node.id);
+  assert.deepEqual(res.completedAncestors.map((n) => n.title), ['Frontend']);
+  assert.equal(res.focusId, null);
+  assert.equal(store.get(goal.node.id).status, 'open'); // goals stay open until explicitly completed
+  assert.equal(store.workOrder().items.length, 0);
+  assert.ok(signup.node.id && api.node.id);
+});
+
+test('dropping the focused branch also advances focus in depth-first order', () => {
+  const store = makeStore();
+  const goal = store.add({ kind: 'goal', title: 'Goal' });
+  const first = store.add({ kind: 'task', title: 'First', parentId: goal.node.id });
+  store.add({ kind: 'subtask', title: 'First leaf', parentId: first.node.id });
+  const second = store.add({ kind: 'task', title: 'Second', parentId: goal.node.id });
+  const secondLeaf = store.add({ kind: 'subtask', title: 'Second leaf', parentId: second.node.id });
+
+  assert.equal(store.focus().focusId, first.node.id);
+  const res = store.update(first.node.id, { status: 'dropped' });
+  assert.equal(res.node.status, 'dropped');
+  assert.equal(res.focusId, secondLeaf.node.id); // dropped branch skipped, second branch takes over
+  assert.equal(store.get(second.node.id).status, 'active');
+  assert.deepEqual(store.workOrder().items.map((i) => i.title), ['Second leaf']);
+});
+
+test('reorder and position control priority, including moving across parents', () => {
+  const store = makeStore();
+  const goal = store.add({ kind: 'goal', title: 'Goal' });
+  const t1 = store.add({ kind: 'task', title: 'One', parentId: goal.node.id });
+  const t2 = store.add({ kind: 'task', title: 'Two', parentId: goal.node.id });
+  const t3 = store.add({ kind: 'task', title: 'Three', parentId: goal.node.id });
+
+  assert.deepEqual(store.workOrder().items.map((i) => i.title), ['One', 'Two', 'Three']);
+  assert.deepEqual([t1.node.order, t2.node.order, t3.node.order], [0, 1, 2]);
+
+  // Move Three to the front (leftmost = highest priority).
+  store.reorder(t3.node.id, 0);
+  assert.deepEqual(store.workOrder().items.map((i) => i.title), ['Three', 'One', 'Two']);
+  assert.deepEqual(store.tree().root.children.map((c) => c.title), ['Three', 'One', 'Two']);
+  assert.equal(store.get(t3.node.id).order, 0);
+
+  // Insert a new highest-priority child at position 0: existing siblings shift right.
+  const zero = store.add({ kind: 'task', title: 'Zero', parentId: goal.node.id, position: 0 });
+  assert.equal(zero.node.order, 0);
+  assert.deepEqual(store.workOrder().items.map((i) => i.title), ['Zero', 'Three', 'One', 'Two']);
+
+  // Move Two under One as its first child.
+  const moved = store.reorder(t2.node.id, 0, t1.node.id);
+  assert.equal(moved.moved.parentId, t1.node.id);
+  assert.equal(moved.moved.order, 0);
+  assert.deepEqual(moved.siblings, [t2.node.id]);
+  assert.deepEqual(store.tree().root.children.map((c) => c.title), ['Zero', 'Three', 'One']);
+  assert.deepEqual(store.workOrder().items.map((i) => i.title), ['Zero', 'Three', 'Two']);
+  assert.equal(store.workOrder().items[2].path, 'Goal › One');
+
+  // Out-of-range positions clamp; cycles and self-parenting are rejected.
+  store.reorder(t3.node.id, 99);
+  assert.deepEqual(store.tree().root.children.map((c) => c.title), ['Zero', 'One', 'Three']);
+  assert.throws(() => store.reorder(t1.node.id, 0, t2.node.id), /cycle/);
+  assert.throws(() => store.reorder(t1.node.id, 0, t1.node.id), /own parent/);
+  assert.throws(() => store.reorder(t1.node.id, 0, 'missing'), /No memory node/);
+});
+
+test('context includes the numbered Next up work order and respects it', () => {
+  const store = makeStore();
+  const goal = store.add({ kind: 'goal', title: 'App' });
+  const backend = store.add({ kind: 'task', title: 'Backend', parentId: goal.node.id });
+  const auth = store.add({ kind: 'subtask', title: 'Auth', parentId: backend.node.id });
+  const login = store.add({ kind: 'subtask', title: 'Login', parentId: auth.node.id });
+  store.add({ kind: 'subtask', title: 'Signup', parentId: auth.node.id });
+  store.add({ kind: 'task', title: 'Frontend', parentId: goal.node.id });
+
+  const ctx = store.context();
+  assert.match(ctx.text, /## Task tree \(left = first\)/);
+  assert.match(ctx.text, /## Next up \(leftmost deepest first\)/);
+  const nextSection = ctx.text.split('## Next up')[1];
+  const firstLine = nextSection.split('\n').find((l) => /^\d+\./.test(l));
+  assert.match(firstLine, /^1\. \[sub-[a-z0-9]+\] Login \(open\) — App › Backend › Auth$/);
+  assert.match(nextSection, /^2\. \[sub-[a-z0-9]+\] Signup \(open\) — App › Backend › Auth$/m);
+  // Parent with open children is not listed as a work item.
+  assert.doesNotMatch(nextSection, /\] Backend \(/);
+  assert.doesNotMatch(nextSection, /\] Auth \(/);
+  // Focus marker appears on the focus line while Backend is the core task.
+  assert.match(ctx.text, /FOCUS\s+\[task-[a-z0-9]+\] Backend/);
+  assert.ok(store.get(login.node.id));
+});
+
+test('legacy journals without child order are migrated by insertion order', () => {
+  const file = tmpFile('legacy');
+  const now = Date.now();
+  const state = {
+    version: 4,
+    focusId: 'task-b',
+    rootId: 'goal-a',
+    nodes: {
+      'goal-a': { id: 'goal-a', kind: 'goal', title: 'Legacy goal', body: '', status: 'open', parentId: null, tags: [], pinned: false, createdAt: now, updatedAt: now },
+      'task-a': { id: 'task-a', kind: 'task', title: 'First', body: '', status: 'open', parentId: 'goal-a', tags: [], pinned: false, createdAt: now + 1, updatedAt: now + 1 },
+      'task-b': { id: 'task-b', kind: 'task', title: 'Second', body: '', status: 'active', parentId: 'goal-a', tags: [], pinned: false, createdAt: now + 2, updatedAt: now + 2 },
+    },
+    edges: [],
+  };
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ op: 'snapshot', state }) + '\n', 'utf8');
+
+  const store = new MemoryStore({ file });
+  const tree = store.tree();
+  assert.deepEqual(tree.root.children.map((c) => c.title), ['First', 'Second']);
+  assert.deepEqual(tree.root.children.map((c) => c.order), [0, 1]);
+  assert.equal(store.workOrder().nextId, 'task-a');
+
+  const added = store.add({ kind: 'task', title: 'Third', parentId: 'goal-a' });
+  assert.equal(added.node.order, 2);
+  assert.deepEqual(store.workOrder().items.map((i) => i.title), ['First', 'Second', 'Third']);
 });
 
 test('CLI: add, context, complete, search, tree round-trip', async () => {
@@ -432,6 +597,40 @@ test('CLI: add, context, complete, search, tree round-trip', async () => {
   assert.equal(code, 0);
   const tree = JSON.parse(cap.out);
   assert.equal(tree.root.id, goal.id);
+
+  // Position 0 + reorder + plan reflect the depth-first work order.
+  cap = cliIo();
+  code = await runMemoryCli(['--memory', file, 'add', 'task', 'Alpha', '--parent', goal.id, '--position', '0'], cap.io);
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(cap.out).node.order, 0);
+  cap = cliIo();
+  code = await runMemoryCli(['--memory', file, 'add', 'task', 'Beta', '--parent', goal.id], cap.io);
+  assert.equal(code, 0);
+  const beta = JSON.parse(cap.out).node;
+  assert.equal(beta.order, 2); // after Alpha (0) and the completed task (1)
+
+  cap = cliIo();
+  code = await runMemoryCli(['--memory', file, 'reorder', beta.id, '0'], cap.io);
+  assert.equal(code, 0);
+  assert.equal(JSON.parse(cap.out).moved.order, 0);
+
+  cap = cliIo();
+  code = await runMemoryCli(['--memory', file, 'plan'], cap.io);
+  assert.equal(code, 0);
+  assert.match(cap.out, /^NEXT\s+\[task-/m);
+  assert.match(cap.out, /^\s*1\. \[task-[a-z0-9]+\] Beta \(task · open\)/m);
+  assert.match(cap.out, /^\s*2\. \[task-[a-z0-9]+\] Alpha \(task · active\) ●/m);
+
+  cap = cliIo();
+  code = await runMemoryCli(['--memory', file, 'plan', '--json'], cap.io);
+  assert.equal(code, 0);
+  const plan = JSON.parse(cap.out);
+  assert.deepEqual(plan.items.map((i) => i.title), ['Beta', 'Alpha']);
+  assert.equal(plan.nextId, beta.id);
+
+  cap = cliIo();
+  code = await runMemoryCli(['--memory', file, 'reorder', beta.id], cap.io);
+  assert.equal(code, 2);
 
   cap = cliIo();
   code = await runMemoryCli(['--memory', file, 'search'], cap.io);
