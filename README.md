@@ -37,6 +37,7 @@ No inbound ports. No public IP. No vendor lock-in. Your computer stays yours.
 | **Nervous system** | Outbound-only relay + stdio MCP server + node daemon | `nexus-relay`, `nexus-node`, `nexus-mcp` |
 | **Terminal utility** | Standalone `brain` CLI: run shell commands, execute code snippets, interactive shell | `brain run`, `brain code`, `brain shell` |
 | **Memory** | Refreshable working-memory graph: ordered n-ary task tree with depth-first priority, focus task, typed links, budgeted context, search | `memory.context`, `memory.add`, `memory.complete`, `memory.reorder`, `memory.plan`, `memory.link`, `memory.search`, `memory.tree`, … (`brain memory`) |
+| **Skills** | Reusable agent procedures: built-in playbooks (`shell.run`, `deploy_static_site`, …), OpenCode/Agent Skills (`SKILL.md`), trace-to-skill learning, CLI | `skill.list`, `skill.get`, `skill.search`, `skill.run`, `skill.add` (`brain skill`) |
 | **Safety** | Modes, roots, deny-lists, approvals, audit log | Built into every node command |
 
 Native desktop actions (`computer.click`, `type`, `key`, `screenshot`, …) require `robotjs` and `screenshot-desktop` native builds; voice requires the Python audio dependencies listed in [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
@@ -164,6 +165,44 @@ Storage details: each mutation appends one JSON-serialized op with a version num
 
 ---
 
+## Skills
+
+Skills are reusable procedures the Brain (or any agent) can run instead of replanning from scratch. Two formats live in one registry:
+
+- **Playbooks** (`skill.yaml`) — parameterised procedures whose steps are body tool calls (`shell.exec`, `file.write`, `computer.speak`, …). Six built-ins ship with the repo: `shell.run`, `file.read_write`, `web.search`, `deploy_static_site`, `git_commit_push`, `speak_with_captions`.
+- **Agent Skills** (`SKILL.md`) — Markdown instructions with frontmatter (name, description, triggers, tags), optional `references/` and `scripts/`. Same format OpenCode/Claude Code/Codex load, so a skill written once works for both the Brain registry and the host agent. Seven frontend skills ship in `.opencode/skills/`: `frontend-design`, `site-themes`, `scroll-motion`, `explode-effects`, `site-interactions`, `webgl-3d`, `frontend-effects-catalog`.
+
+A directory may hold both (`SKILL.md` + `skill.yaml`): the playbook drives execution, the Markdown supplies guidance.
+
+**Discovery** (low → high precedence): built-in playbooks → `~/.config/brain/skills` → `~/.config/opencode/skills` → project `.brain/skills`, `.opencode/skills`, `.agents/skills`, `.claude/skills` (walking up from cwd) → `$BRAIN_SKILLS_DIR` → `--skills-dir`.
+
+**MCP tools** (run locally in the MCP server; `skill.run` with `execute: true` forwards node steps through the relay):
+
+| Tool | Purpose |
+|------|---------|
+| `skill.list` | List discovered skills; filter by query, tag, kind, source |
+| `skill.get` | Full skill: instructions body + files, or playbook vars/steps |
+| `skill.search` | Ranked search by intent ("explode scroll", "gsap", "deploy site") |
+| `skill.run` | Resolve vars into concrete steps; `execute: true` runs node tools via a `nodeId` |
+| `skill.add` | Save a playbook from explicit steps or a successful tool-call trace |
+
+**CLI** (`brain skill …`):
+
+```bash
+brain skill list                              # all discovered skills
+brain skill search explode                    # ranked search
+brain skill show scroll-motion                # full instructions or playbook
+brain skill run deploy_static_site --var siteDir=./site   # dry-run plan
+brain skill run deploy_static_site --var siteDir=./site --execute  # run it
+brain skill learn my_flow --description "..." --trace trace.json   # learn from a trace
+brain skill add ./my-skill --dir .opencode/skills            # install into a skills root
+brain skill validate                          # check every skill for errors
+```
+
+**Trace learning:** after a task succeeds, `skill.add` (or `brain skill learn`) converts the successful tool-call trace into a reusable playbook — failed calls are dropped, `nodeId` becomes `{{nodeId}}`, and the result is written to `.brain/skills/<name>/skill.yaml`.
+
+---
+
 ## Voice chat for any agent
 
 `computer.speak` and `computer.listen` turn any MCP client into a hands-free assistant:
@@ -214,9 +253,10 @@ Audio setup: see [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
 
 - `packages/node` — node daemon: executes tools subject to the safety policy and audit log
 - `packages/relay` — lightweight outbound-only rendezvous relay
-- `packages/mcp` — stdio MCP server bridging any MCP client to nodes
-- `packages/cli` — standalone `brain` command-line utility (`run`, `code`, `shell`, `memory`)
+- `packages/mcp` — stdio MCP server bridging any MCP client to nodes (includes `skill.*` tools)
+- `packages/cli` — standalone `brain` command-line utility (`run`, `code`, `shell`, `memory`, `skill`)
 - `packages/memory` — refreshable agent memory graph (JSONL journal, goal tree, focus, links, MCP tools)
+- `packages/skills` — reusable skill registry: built-in playbooks, Agent Skills (`SKILL.md`), trace learning, CLI
 - `packages/audio` — local speech sidecar (pyttsx3/Piper TTS, faster-whisper STT, caption overlay)
 - `packages/shared` — protocol frames, types, helpers
 
@@ -241,7 +281,7 @@ Audio setup: see [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
 | 2 | Voice + captions + browser viewer captions bridge, macOS & Linux nodes (X11 + Wayland), P2P NAT traversal |
 | 3 | Brain core: natural-language planner, executor, reflector, memory |
 | 4 | Browser control, desktop vision, file watchers, git awareness |
-| 5 | Reusable skills (`skill.yaml` registry) |
+| 5 | Reusable skills — **done**: `skill.yaml` playbooks + Agent Skills (`SKILL.md`), registry, trace learning, CLI, MCP tools |
 | 6 | Multi-agent sub-tasks + fleet targeting + human-in-the-loop approvals |
 | 7 | One-command installer, browser viewer, benchmarks, full docs |
 

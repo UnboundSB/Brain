@@ -167,11 +167,12 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 ### Phase 5 — Skills: reusable agent procedures
 *Goal: The Brain doesn't replan from scratch every time.*
 
-- [ ] **T-5.1** Skill format: `skill.yaml` (name, description, triggers, steps as body tool calls, required roots, safety mode, example).
-- [ ] **T-5.2** Skill registry: `brain.skill_list`, `brain.skill_run`, `brain.skill_add`.
-  - AC: Built-in skills: `shell.run`, `file.read_write`, `web.search`, `deploy_static_site`, `git_commit_push`, `speak_with_captions`.
-- [ ] **T-5.3** Skill learning: after successful task, offer to save trace as reusable skill.
-  - AC: Completing "deploy static site" once creates a skill the Brain can reuse.
+- [x] **T-5.1** Skill format: `skill.yaml` (name, description, triggers, steps as body tool calls, required roots, safety mode, example) **and** Agent Skills (`SKILL.md` with frontmatter + Markdown body + `references/`).
+  - Done: `packages/skills/src/registry.ts` parses both formats (YAML frontmatter for SKILL.md, full YAML for playbooks). Hybrid dirs (both files) merge: playbook drives execution, Markdown supplies guidance. Discovery walks builtin → global → project → env → custom dirs with id-based override.
+- [x] **T-5.2** Skill registry: `skill.list`, `skill.get`, `skill.search`, `skill.run`, `skill.add` (MCP tools named `skill.*` for consistency with `memory.*`; CLI is `brain skill …`).
+  - Done: Built-in playbooks: `shell.run`, `file.read_write`, `web.search`, `deploy_static_site`, `git_commit_push`, `speak_with_captions` (in `packages/skills/builtin/`). Seven frontend Agent Skills in `.opencode/skills/`: `frontend-design`, `site-themes`, `scroll-motion`, `explode-effects`, `site-interactions`, `webgl-3d`, `frontend-effects-catalog`. `skill.run` resolves `{{vars}}` (recursive, typed, cycle-detected), evaluates `when` conditions, plans or executes via local runner (CLI) or node relay (MCP). 26 tests pass.
+- [x] **T-5.3** Skill learning: after successful task, save trace as reusable skill.
+  - Done: `skill.add` (MCP) and `brain skill learn` (CLI) accept a successful tool-call trace, drop failed calls, convert `nodeId` → `{{nodeId}}`, and write `.brain/skills/<name>/skill.yaml`. Round-trip validated.
 
 **Phase 5 done when:** common tasks are one-command skills, not multi-step replans.
 
@@ -213,7 +214,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 | 2 Body (cross-platform/speech/captions/preview) | In progress | T-2.6…T-2.9 done (voice chat, captions, MCP tools) | macOS/Linux nodes, browser caption stream |
 | 3 Brain core | Not started | — | Phase 2 |
 | 4 Senses & limbs | Not started | — | Phase 3 |
-| 5 Skills | Not started | — | Phase 4 |
+| 5 Skills | **Done** | T-5.1…T-5.3 done: skill.yaml + SKILL.md formats, registry, 6 built-in playbooks, 7 frontend skills, trace learning, CLI, MCP tools, 26 tests | — |
 | 6 Fleet | Not started | — | Phase 5 |
 | 7 Distribution | Not started | — | Phase 6 |
 
@@ -221,6 +222,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 - Relay ↔ Node WebSocket framing (hello/join/cmd/cmd_result).
 - Node `system.info` returns correct identity over MCP-simulated JSON-RPC.
 - Safety modes, hard deny-list, and audit log implemented in source (need end-to-end test).
+- Skills registry: discovery, parsing, resolution, execution, trace learning — 61 tests pass (cli + memory + skills).
 
 ---
 
