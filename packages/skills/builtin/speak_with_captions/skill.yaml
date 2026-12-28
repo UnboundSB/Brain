@@ -1,0 +1,35 @@
+name: speak_with_captions
+description: Speak a message aloud on a Nexus node with local text-to-speech (no cloud keys) and return timed captions alongside the audio result. Use to read a summary, answer, report or reminder out loud.
+version: 0.1.0
+triggers:
+  - speak
+  - say out loud
+  - read aloud
+  - voice
+  - text to speech
+  - tts
+  - captions
+  - announce
+tags:
+  - voice
+  - core
+safetyMode: edit
+example: |
+  skill.run({ id: "speak_with_captions", nodeId: "workstation-1", execute: true, vars: { text: "The frontend skills are installed and tested." } })
+vars:
+  text:
+    required: true
+    description: Text to speak.
+  lang:
+    default: en
+    description: Language code (e.g. en, es, fr).
+  voice:
+    default: system
+    description: Voice name or "system" for the default local voice.
+steps:
+  - name: Speak with captions
+    tool: computer.speak
+    args:
+      text: "{{text}}"
+      lang: "{{lang}}"
+      voice: "{{voice}}"
