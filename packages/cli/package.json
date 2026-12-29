@@ -1,5 +1,5 @@
 {
-  "name": "@nexus/cli",
+  "name": "@brain/cli",
   "version": "0.1.0",
   "description": "Brain CLI — standalone command-line utility for running shell commands, code snippets, and interactive terminals",
   "main": "./src/index.js",

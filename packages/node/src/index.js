@@ -1,5 +1,5 @@
 /**
- * Nexus agent node library.
+ * Brain agent node library.
  *
  * Pure library entry point: exports handleTool and RelayClient without
  * auto-running main(). CLI entry is packages/node/src/cli.ts.

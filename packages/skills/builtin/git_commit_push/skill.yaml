@@ -1,5 +1,5 @@
 name: git_commit_push
-description: Stage all changes in a git repository on a Nexus node, commit them with a message, and optionally push the current branch. Checks git status first and stops on failure.
+description: Stage all changes in a git repository on a Brain node, commit them with a message, and optionally push the current branch. Checks git status first and stops on failure.
 version: 0.1.0
 triggers:
   - commit and push

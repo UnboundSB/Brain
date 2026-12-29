@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-@nexus/audio — local speech sidecar for the Brain body.
+@brain/audio — local speech sidecar for the Brain body.
 
 Persistent process: stays alive, handles speak/listen/status over stdin/stdout.
 Every response carries an `ack` field echoing the command id for client sync.

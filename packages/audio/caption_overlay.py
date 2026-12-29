@@ -46,7 +46,7 @@ def main() -> None:
     threading.Thread(target=_stdin_reader, args=(q,), daemon=True).start()
 
     root = tk.Tk()
-    root.title("Nexus Mic")
+    root.title("Brain Mic")
     root.overrideredirect(True)
     try:
         root.attributes("-topmost", True)

@@ -1,5 +1,5 @@
 /**
- * Nexus wire protocol.
+ * Brain wire protocol.
  *
  * All frames are single JSON objects sent over WebSocket (node <-> relay <-> agent).
  * Every request carries a correlation `id` so the MCP server can match results.

@@ -1,5 +1,5 @@
 name: shell.run
-description: Run a shell command on a Nexus node (PowerShell on Windows, bash on POSIX) and return stdout, stderr and the exit code. Use for CLI tools, scripts, builds, tests, or any command the user asks to run.
+description: Run a shell command on a Brain node (PowerShell on Windows, bash on POSIX) and return stdout, stderr and the exit code. Use for CLI tools, scripts, builds, tests, or any command the user asks to run.
 version: 0.1.0
 triggers:
   - run command

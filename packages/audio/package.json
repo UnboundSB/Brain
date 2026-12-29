@@ -1,5 +1,5 @@
 {
-  "name": "@nexus/audio",
+  "name": "@brain/audio",
   "version": "0.1.0",
   "description": "Local multilingual speech sidecar for the Brain body (STT/TTS/captions)",
   "private": true,

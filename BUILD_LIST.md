@@ -6,7 +6,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 
 **Architecture (core metaphor):**
 - **Brain** = intelligence layer: intent parsing, planner, memory, safety gate, skill orchestrator. It decides *what* to do.
-- **Body** = Nexus agent node + relay + MCP server: the eyes (screen preview/screenshots), ears (speech-to-text), voice (text-to-speech/captions), hands (mouse/keyboard/drag/scroll), and limbs (shell, files, git, browser). It executes *how* to do it.
+- **Body** = Brain agent node + relay + MCP server: the eyes (screen preview/screenshots), ears (speech-to-text), voice (text-to-speech/captions), hands (mouse/keyboard/drag/scroll), and limbs (shell, files, git, browser). It executes *how* to do it.
 - **Connection** = MCP so any AI agent client (Claude Code, opencode, Codex, Cursor, Zed, Continue, your own agent) can call the Brain and control the body.
 
 **Living document:** Update status, add tasks, move items between phases. If you finish a task, mark `[x]` and add a 1-line note. If a task needs a user decision, add it to **Section 8. Open Questions** and tag `@user` before blocking.
@@ -19,7 +19,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 > 
 > The Brain plans, uses the body's senses and limbs, writes code, drives computers (yours and remote ones), reads/writes files, executes shells, controls mouse/keyboard, speaks with captions, previews the screen, coordinates sub-agents, and remembers what it learned.
 > 
-> Runs locally by default, talks to any MCP client, and can operate any registered computer (Nexus node) without opening inbound ports.
+> Runs locally by default, talks to any MCP client, and can operate any registered computer (Brain node) without opening inbound ports.
 
 ---
 
@@ -49,14 +49,14 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 | Limbs | File read / write / list | Implemented (source) | ✓ | Planned | Planned | Confined to `roots` |
 | Limbs | Git status / pull / commit | Implemented (source) | ✓ | Planned | Planned | |
 | Limbs | Browser control | Not started | — | — | — | Via computer.* or Playwright |
-| Nervous | Nexus relay (no open ports) | Implemented (source) | ✓ | Planned | Planned | Outbound-only, E2E ciphertext |
+| Nervous | Brain relay (no open ports) | Implemented (source) | ✓ | Planned | Planned | Outbound-only, E2E ciphertext |
 | Nervous | MCP server (any agent client) | Implemented (source) | ✓ | Planned | Planned | stdio JSON-RPC |
 
 ---
 
 ## 3. Build Phases
 
-### Phase 1 — Foundation: Nexus body on Windows
+### Phase 1 — Foundation: Brain body on Windows
 *Goal: Any MCP client can run shell/file/computer/git on a registered Windows computer with zero open inbound ports. This is the basic "body."*
 
 - [ ] **T-1.1** Repo hygiene: fix package `main` paths so `npm install` + `node packages/node/src/cli.js` just works.
@@ -75,13 +75,13 @@ Canonical home: **https://github.com/UnboundSB/Brain**
   - AC: Already verified via `test-direct.mjs`. Keep green.
 - [ ] **T-1.8** Node `shell.exec` with real exit codes, stdout/stderr, timeout, detached mode.
   - AC: `echo hi` → stdout `hi`, exitCode 0; `exit 5` → exitCode 5; `sleep 100` with `timeoutMs: 1000` → error.
-- [ ] **T-1.9** Node `file.read` / `file.write` / `file.list` confined to declared `roots`; `file.write` in `edit` mode makes `.nexus-bak-<ts>` backups.
+- [ ] **T-1.9** Node `file.read` / `file.write` / `file.list` confined to declared `roots`; `file.write` in `edit` mode makes `.brain-bak-<ts>` backups.
   - AC: Writing outside roots rejected; backup file exists after edit-mode write.
 - [ ] **T-1.10** Node `computer.screenshot` returns base64 PNG; `click`/`move`/`type`/`key`/`scroll` work via robotjs on Windows.
   - AC: Screenshot is valid base64 PNG > 0 bytes; Notepad click+type test works.
 - [ ] **T-1.11** Node `git.status` / `git.pull` / `git.commit` inside declared roots.
   - AC: Inside a git repo, `git.status` returns porcelain; outside roots, rejected.
-- [ ] **T-1.12** MCP `tools/list` returns all Nexus tools with JSON Schema input schemas.
+- [ ] **T-1.12** MCP `tools/list` returns all Brain tools with JSON Schema input schemas.
   - AC: `claude mcp add` or equivalent can list tools.
 - [ ] **T-1.13** MCP `tools/call` routes `cmd` to relay → node → result, returns image content for screenshots.
   - AC: MCP client calls `system.info` and gets structured text + ok flag.
@@ -108,7 +108,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 - [ ] **T-2.3** Linux Wayland node: `grim`/`slurp` screencopy, `ydotool`/`libei` input, AT-SPI for elements; native single-window capture where possible.
   - AC: On GNOME/KDE Wayland, screenshot + click at a point works. Document supported compositors.
 - [ ] **T-2.4** Node `doctor`: prints platform, display server, permissions status, missing dependencies (`wtype`, `grim`, `robotjs`, TTS/STT).
-  - AC: `nexus-node doctor` exits 0 when ready; non-zero with clear install instructions when missing.
+  - AC: `brain-node doctor` exits 0 when ready; non-zero with clear install instructions when missing.
 - [ ] **T-2.5** P2P NAT hole-punching (QUIC/UDP) fallback to relay; relay only when punch fails.
   - AC: Two nodes behind different NATs connect without port forwarding (LAN or two VMs).
 - [x] **T-2.6** Python audio sidecar (`packages/audio/`) — Piper TTS + faster-whisper STT + pyttsx3/espeak-ng fallback.
@@ -121,27 +121,27 @@ Canonical home: **https://github.com/UnboundSB/Brain**
   - Done: MCP `tools/list` includes speak/listen; dispatch routes them to the Python sidecar.
 - [ ] **T-2.10** Real-time captions bridge to browser viewer (WebSocket) — pending viewer build.
 
-**Phase 2 done when:** `nexus-node` installs and runs on Windows, macOS, and Linux (X11 + Wayland) with one command, and the body can speak, listen, caption, and stream screen preview.
+**Phase 2 done when:** `brain-node` installs and runs on Windows, macOS, and Linux (X11 + Wayland) with one command, and the body can speak, listen, caption, and stream screen preview.
 
-**Phase 2 done when:** `nexus-node` installs and runs on Windows, macOS, and Linux (X11 + Wayland) with one command, and the body can speak, listen, caption, and stream screen preview.
+**Phase 2 done when:** `brain-node` installs and runs on Windows, macOS, and Linux (X11 + Wayland) with one command, and the body can speak, listen, caption, and stream screen preview.
 
 ---
 
 ### Phase 3 — Brain core: planner, memory, safety gate
-*Goal: The actual "brain" — accepts a goal, plans steps, executes tools via Nexus MCP, reflects, remembers.*
+*Goal: The actual "brain" — accepts a goal, plans steps, executes tools via Brain MCP, reflects, remembers.*
 
 - [ ] **T-3.1** Task intake: natural-language goal → structured task (`id`, `goal`, `plan[]`, `status`, `budget`, `roots`).
   - AC: `brain.create_task("File my taxes")` returns task id and initial plan.
 - [ ] **T-3.2** Planner: LLM generates step-by-step plan using available body tools (`shell.exec`, `file.*`, `computer.*`, `git.*`, `browser.*`, `computer.speak`, `computer.listen`).
   - AC: For "create hello.txt and print it," plan includes `file.write` + `shell.exec`.
-- [ ] **T-3.3** Executor: runs one plan step at a time via Nexus MCP, checks result, retries (max 3), escalates to human on approval gates.
+- [ ] **T-3.3** Executor: runs one plan step at a time via Brain MCP, checks result, retries (max 3), escalates to human on approval gates.
   - AC: Executes the plan above end-to-end; file exists; shell output correct.
 - [ ] **T-3.4** Reflector: after each step or failure, LLM writes short reflection: what happened, what to change, whether goal is met.
   - AC: Reflections stored in task memory and visible in `brain.get_task`.
 - [ ] **T-3.5** Memory: short-term (current task context) + long-term (index of past tasks, solutions, failures).
   - In progress: working-memory graph implemented (`packages/memory`): **ordered n-ary task tree** (children priority-ordered left→right; work order is depth-first, leftmost deepest leaf first; finished branches auto-complete), typed links, auto-advancing focus, budgeted `memory.context` with numbered Next up, `memory.plan` / `memory.reorder`; persisted as append-only JSONL (`.brain/memory.jsonl`) with multi-process sync, compaction, search, CLI (`brain memory …`) and MCP tools (`memory.*`). Long-term recall index over past tasks still pending.
   - AC: `brain.recall("how did I deploy a node app?")` returns relevant past task summaries.
-- [ ] **T-3.6** Safety gate: every executor step passes through Nexus safety modes; `plan` mode = read-only exploration only.
+- [ ] **T-3.6** Safety gate: every executor step passes through Brain safety modes; `plan` mode = read-only exploration only.
   - AC: In `plan` mode, Brain cannot write files or run destructive shell; only inspect.
 
 **Phase 3 done when:** you can say "create a todo app in /tmp/brain-demo, init git, commit it" and the Brain plans, writes files, runs git, and reports done — all audited.
@@ -230,7 +230,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 
 - [ ] What LLM provider/models should the Brain default to? (OpenRouter? Local Ollama? Anthropic?)
 - [ ] Should long-term memory use a vector DB (pgvector, Chroma) or simple keyword/JSONL?
-- [ ] Browser control: Playwright/Puppeteer vs driving real browser via Nexus `computer.*`?
+- [ ] Browser control: Playwright/Puppeteer vs driving real browser via Brain `computer.*`?
 - [ ] TTS/STT: system APIs, edge-tts, or Whisper + Piper?
 - [ ] Should the Brain have its own REST + WebSocket API server in addition to MCP?
 - [ ] Windows code-signing for the node binary (antivirus false positives)?
@@ -241,7 +241,7 @@ Canonical home: **https://github.com/UnboundSB/Brain**
 
 The Brain is done when a user can:
 1. Run one install command on Windows/macOS/Linux.
-2. Add the Nexus MCP server to Claude Code / opencode / Codex.
+2. Add the Brain MCP server to Claude Code / opencode / Codex.
 3. Say *"Research X, write a report, read it aloud with captions, and email it"* (or any computer task).
 4. Watch the Brain plan, use the body's eyes/hands/voice across registered computers, ask for approval when needed, and finish — all logged and auditable.
 

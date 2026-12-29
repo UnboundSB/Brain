@@ -1,5 +1,5 @@
 /**
- * Nexus relay.
+ * Brain relay.
  *
  * Lightweight WebSocket rendezvous. Nodes dial out and announce themselves
  * with `hello`; agents dial out and `join` a node by nodeId. The relay
@@ -7,6 +7,6 @@
  * the endpoints; MVP signs with a room token).
  *
  * Usage:
- *   nexus-relay --port 8080 --token mysecret
+ *   brain-relay --port 8080 --token mysecret
  */
 export {};

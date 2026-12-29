@@ -1,12 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
-export const DEFAULT_NODE_ID = `nexus-${process.platform}-${Math.random().toString(36).slice(2, 10)}`;
+export const DEFAULT_NODE_ID = `brain-${process.platform}-${Math.random().toString(36).slice(2, 10)}`;
 export const DEFAULT_CONFIG = {
     nodeId: DEFAULT_NODE_ID,
     relayUrl: 'ws://localhost:8080',
     room: 'default',
     token: 'changeme',
-    name: `nexus-${osHostname()}`,
+    name: `brain-${osHostname()}`,
     tags: [],
     mode: 'plan',
     roots: [process.platform === 'win32' ? process.env.USERPROFILE ?? 'C:\\' : process.env.HOME ?? '/'],

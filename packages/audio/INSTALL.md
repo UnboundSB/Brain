@@ -1,4 +1,4 @@
-# Install `@nexus/audio` — bundled, zero-config speech
+# Install `@brain/audio` — bundled, zero-config speech
 
 ## Option 1: Bundle everything offline (recommended)
 

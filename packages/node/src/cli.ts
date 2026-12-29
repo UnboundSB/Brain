@@ -1,16 +1,17 @@
 /**
- * Nexus agent node CLI entry point.
+ * Brain agent node CLI entry point.
  *
  * Runs on each computer. Dials out to the relay (no inbound ports), announces
  * its capabilities, and executes agent commands subject to the safety policy.
  *
  * Usage:
- *   nexus-node --relay ws://localhost:8080 --room dev --token secret \
+ *   brain-node --relay ws://localhost:8080 --room dev --token secret \
  *       --name workstation-1 --tags windows,dev --mode edit
  *
- * Dev mode (no relay): nexus-node --exec shell.exec --args '{"command":"dir"}'
+ * Dev mode (no relay): brain-node --exec shell.exec --args '{"command":"dir"}'
  */
 
+import * as fs from 'fs';
 import * as path from 'path';
 
 import { RelayClient } from './transport.js';
@@ -44,7 +45,11 @@ function parseArgs(argv: string[]): Partial<NodeConfig> & { exec?: ToolName; arg
 
 async function main(): Promise<void> {
   const cli = parseArgs(process.argv.slice(2));
-  const configPath = cli.config ?? path.join(process.cwd(), 'nexus.config.json');
+  const cwd = process.cwd();
+  const configPath =
+    cli.config ??
+    ['brain.config.json', 'nexus.config.json'].map((n) => path.join(cwd, n)).find((p) => fs.existsSync(p)) ??
+    path.join(cwd, 'brain.config.json');
   const config = loadConfig(configPath);
 
   const merged: NodeConfig = {
@@ -104,17 +109,17 @@ async function main(): Promise<void> {
   }
 
   async function connectLoop(): Promise<void> {
-    console.error(`nexus-node connecting to ${merged.relayUrl} room=${merged.room} nodeId=${merged.nodeId}`);
+    console.error(`brain-node connecting to ${merged.relayUrl} room=${merged.room} nodeId=${merged.nodeId}`);
     try {
       await client.connect();
     } catch (err) {
-      console.error('nexus-node connect failed:', err);
+      console.error('brain-node connect failed:', err);
       scheduleReconnect();
       return;
     }
-    console.error(`nexus-node websocket connected`);
+    console.error(`brain-node websocket connected`);
     client.send({ ...hello, ts: Date.now() });
-    console.error(`nexus-node registered: nodeId=${merged.nodeId} name=${merged.name} mode=${merged.mode}`);
+    console.error(`brain-node registered: nodeId=${merged.nodeId} name=${merged.name} mode=${merged.mode}`);
   }
 
   process.on('SIGINT', () => {
@@ -149,7 +154,7 @@ async function handleCmd(
 }
 
 void main().catch((err) => {
-  console.error('nexus-node fatal:', err);
+  console.error('brain-node fatal:', err);
   process.exit(1);
 });
 

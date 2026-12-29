@@ -1,5 +1,5 @@
 /**
- * WebSocket client to the Nexus relay.
+ * WebSocket client to the Brain relay.
  *
  * Nodes dial out only (no listening ports). Agents connect the same way and
  * are matched to a node by nodeId through the relay.

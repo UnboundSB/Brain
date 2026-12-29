@@ -1,7 +1,7 @@
 {
-  "name": "@nexus/node",
+  "name": "@brain/node",
   "version": "0.1.0",
-  "description": "Nexus agent node — runs on each computer, exposes shell/files/computer/git to agents",
+  "description": "Brain agent node — runs on each computer, exposes shell/files/computer/git to agents",
   "main": "./src/index.js",
   "types": "./src/index.ts",
   "private": true,

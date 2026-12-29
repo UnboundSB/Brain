@@ -1,5 +1,5 @@
 name: deploy_static_site
-description: Build a static site on a Nexus node, verify the build output, and deploy it with a hosting CLI. Defaults to Netlify (npx netlify-cli deploy --prod); override deployCommand for Cloudflare Pages (npx wrangler pages deploy <dir>), Vercel (npx vercel deploy --prod), GitHub Pages (npx gh-pages -d <dir>), S3, and so on.
+description: Build a static site on a Brain node, verify the build output, and deploy it with a hosting CLI. Defaults to Netlify (npx netlify-cli deploy --prod); override deployCommand for Cloudflare Pages (npx wrangler pages deploy <dir>), Vercel (npx vercel deploy --prod), GitHub Pages (npx gh-pages -d <dir>), S3, and so on.
 version: 0.1.0
 triggers:
   - deploy site

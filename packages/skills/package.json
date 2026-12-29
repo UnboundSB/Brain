@@ -1,5 +1,5 @@
 {
-  "name": "@nexus/skills",
+  "name": "@brain/skills",
   "version": "0.1.0",
   "description": "Brain skills — reusable agent procedures and playbooks (Agent Skills SKILL.md + optional skill.yaml)",
   "main": "./src/index.js",

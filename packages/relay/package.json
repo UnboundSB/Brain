@@ -1,7 +1,7 @@
 {
-  "name": "@nexus/relay",
+  "name": "@brain/relay",
   "version": "0.1.0",
-  "description": "Nexus relay — rendezvous and fallback relay for agent nodes",
+  "description": "Brain relay — rendezvous and fallback relay for agent nodes",
   "main": "./src/index.js",
   "types": "./src/index.ts",
   "private": true,

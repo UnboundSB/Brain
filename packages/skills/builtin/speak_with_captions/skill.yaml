@@ -1,5 +1,5 @@
 name: speak_with_captions
-description: Speak a message aloud on a Nexus node with local text-to-speech (no cloud keys) and return timed captions alongside the audio result. Use to read a summary, answer, report or reminder out loud.
+description: Speak a message aloud on a Brain node with local text-to-speech (no cloud keys) and return timed captions alongside the audio result. Use to read a summary, answer, report or reminder out loud.
 version: 0.1.0
 triggers:
   - speak

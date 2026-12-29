@@ -148,7 +148,7 @@ function systemInfo(ctx: CommandContext): CommandResult {
       os: process.platform as 'win32' | 'darwin' | 'linux' | 'android' | 'unknown',
       arch: process.arch,
       nodeVersion: process.version,
-      nexusVersion: ctx.config.version,
+      brainVersion: ctx.config.version,
       mode: ctx.config.mode,
       tags: ctx.config.tags,
       hostname: os.hostname(),
@@ -252,7 +252,7 @@ function fileWrite(args: Record<string, unknown>, ctx: CommandContext): CommandR
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 
   if (ctx.config.mode === 'edit' && fs.existsSync(file)) {
-    const backup = `${file}.nexus-bak-${Date.now()}`;
+    const backup = `${file}.brain-bak-${Date.now()}`;
     try {
       fs.copyFileSync(file, backup);
     } catch {
@@ -834,7 +834,7 @@ function gitCommit(args: Record<string, unknown>, ctx: CommandContext): CommandR
   if (!isWithinRoots(repo, ctx.config.roots)) {
     return { ok: false, error: 'path outside declared roots' };
   }
-  const message = typeof args.message === 'string' ? args.message : 'nexus commit';
+  const message = typeof args.message === 'string' ? args.message : 'brain commit';
   return gitCommand(args, ['commit', '-am', message]);
 }
 

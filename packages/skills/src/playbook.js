@@ -6,7 +6,7 @@
  * defaults that reference other vars), evaluates `when` conditions and returns
  * the concrete steps. `executePlaybook` runs them through a pluggable runner —
  * the CLI runs local tools itself, the MCP server forwards node tools to the
- * Nexus relay — and stops on the first failed step unless it sets
+ * Brain relay — and stops on the first failed step unless it sets
  * `continueOnError`.
  */
 const PLACEHOLDER = /\{\{\s*([A-Za-z0-9_.-]+)\s*\}\}/g;

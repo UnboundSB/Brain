@@ -1,6 +1,6 @@
-# `@nexus/audio` — local speech sidecar for the Brain body
+# `@brain/audio` — local speech sidecar for the Brain body
 
-Local, fast, multilingual speech-to-text and text-to-speech for the Nexus agent body.
+Local, fast, multilingual speech-to-text and text-to-speech for the Brain agent body.
 
 **Why Python, not Node:** JavaScript has no production-grade local multilingual TTS. The browser Web Speech API is cloud-dependent and OS-locked. Python gives us real-time Whisper transcription and Piper neural TTS running entirely on CPU, offline.
 
@@ -16,7 +16,7 @@ These projects are **not** part of this repository. They are dependencies you in
 
 ## Usage
 
-Run as a sidecar process that the Nexus node spawns. Communicates over stdin/stdout with JSON lines.
+Run as a sidecar process that the Brain node spawns. Communicates over stdin/stdout with JSON lines.
 
 ```bash
 python packages/audio/audio_service.py

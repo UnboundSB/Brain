@@ -6,7 +6,7 @@
 [![Node](https://img.shields.io/badge/node-18%2B-brightgreen.svg)](https://nodejs.org)
 [![MCP](https://img.shields.io/badge/MCP-ready-blue.svg)](https://modelcontextprotocol.io)
 
-**The Brain** is the intelligence layer. **Nexus** is its body: an open, self-hostable MCP layer that lets **any** AI agent — Claude Code, opencode, Codex, Cursor, Zed, Continue, or your own — talk, listen, see the screen, control the mouse and keyboard, run shell commands, edit files, and drive git on any registered computer.
+**The Brain** is an open, self-hostable agent-to-computer layer — the mind (memory, skills, planning) plus the body (a relay, an MCP server, and a node on each computer). It lets **any** AI agent — Claude Code, opencode, Codex, Cursor, Zed, Continue, or your own — talk, listen, see the screen, control the mouse and keyboard, run shell commands, edit files, and drive git on any registered computer.
 
 No inbound ports. No public IP. No vendor lock-in. Your computer stays yours.
 
@@ -14,7 +14,7 @@ No inbound ports. No public IP. No vendor lock-in. Your computer stays yours.
 
 ---
 
-## Why Nexus?
+## Why The Brain?
 
 - **One tool surface, any agent.** A single canonical MCP tool set (`shell.exec`, `file.*`, `computer.*`, `git.*`) works with any MCP client.
 - **Local voice, built in.** Agents speak aloud (`computer.speak`), hear you (`computer.listen`), and show a **live caption bar** while they listen — fully local TTS + STT, no cloud keys.
@@ -34,7 +34,7 @@ No inbound ports. No public IP. No vendor lock-in. Your computer stays yours.
 | **Sight** | Screen capture as PNG | `computer.screenshot` |
 | **Hands** | Click, move, scroll, type, hotkeys, mouse paths | `computer.click`, `computer.move`, `computer.scroll`, `computer.type`, `computer.key`, `computer.mouse_*` |
 | **Limbs** | Shell commands with real exit codes, file read/write/list confined to roots, git status/pull/commit | `shell.exec`, `file.read`, `file.write`, `file.list`, `git.status`, `git.pull`, `git.commit` |
-| **Nervous system** | Outbound-only relay + stdio MCP server + node daemon | `nexus-relay`, `nexus-node`, `nexus-mcp` |
+| **Nervous system** | Outbound-only relay + stdio MCP server + node daemon | `brain-relay`, `brain-node`, `brain-mcp` |
 | **Terminal utility** | Standalone `brain` CLI: run shell commands, execute code snippets, interactive shell | `brain run`, `brain code`, `brain shell` |
 | **Memory** | Refreshable working-memory graph: ordered n-ary task tree with depth-first priority, focus task, typed links, budgeted context, search | `memory.context`, `memory.add`, `memory.complete`, `memory.reorder`, `memory.plan`, `memory.link`, `memory.search`, `memory.tree`, … (`brain memory`) |
 | **Skills** | Reusable agent procedures: built-in playbooks (`shell.run`, `deploy_static_site`, …), OpenCode/Agent Skills (`SKILL.md`), trace-to-skill learning, CLI | `skill.list`, `skill.get`, `skill.search`, `skill.run`, `skill.add` (`brain skill`) |
@@ -66,15 +66,15 @@ npm run node -- --relay ws://localhost:8080 --room dev --token mysecret \
   --name workstation-1 --tags windows,dev --mode edit
 ```
 
-`nexus.config.json` is created in the working directory. Edit `roots` to declare which folders the node may touch.
+`brain.config.json` is created in the working directory. Edit `roots` to declare which folders the node may touch.
 
 ### 4. Connect your MCP agent
 
 ```bash
-opencode mcp add nexus --global \
-  --env NEXUS_RELAY=ws://localhost:8080 \
-  --env NEXUS_ROOM=dev \
-  --env NEXUS_TOKEN=mysecret \
+opencode mcp add brain --global \
+  --env BRAIN_RELAY=ws://localhost:8080 \
+  --env BRAIN_ROOM=dev \
+  --env BRAIN_TOKEN=mysecret \
   -- node packages/mcp/src/index.js
 ```
 
@@ -237,7 +237,7 @@ Audio setup: see [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
 └─────────────────┘       inbound ports)            └────────┬─────────┘
                                                              │
                                                     ┌────────▼─────────┐
-                                                    │    Nexus Node    │
+                                                    │    Brain Node    │
                                                     │  Windows / macOS │
                                                     │     / Linux      │
                                                     └────────┬─────────┘
@@ -266,7 +266,7 @@ Audio setup: see [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).
 
 - `mode` per node: `plan` (read-only), `edit` (default), `bypass`, `disabled`.
 - `roots`: file reads/writes/lists are confined to declared directories.
-- `file.write` in `edit` mode keeps `.nexus-bak-<timestamp>` backups.
+- `file.write` in `edit` mode keeps `.brain-bak-<timestamp>` backups.
 - `shell.exec` checks a hard deny-list (format, shutdown, etc.) plus per-node `denyList`/`allowList`.
 - Desktop input actions can require approval (`approveInput`).
 - Every tool call is written to `logs/audit.jsonl` with agent ID, tool, args hash, status, and timestamp.
@@ -291,7 +291,7 @@ Full task list and acceptance criteria live in [`BUILD_LIST.md`](./BUILD_LIST.md
 
 ## Acknowledgments
 
-Nexus / The Brain builds on these open-source projects. They are **not** part of this repository; install them separately.
+Brain / The Brain builds on these open-source projects. They are **not** part of this repository; install them separately.
 
 | Component | Project | License | Role |
 |-----------|---------|---------|------|
@@ -302,7 +302,7 @@ Nexus / The Brain builds on these open-source projects. They are **not** part of
 | **whisper.cpp** | https://github.com/ggerganov/whisper.cpp | MIT | Alternative STT backend |
 | **robotjs** | https://github.com/octalmage/robotjs | MIT | Desktop mouse/keyboard control |
 | **screenshot-desktop** | https://github.com/williamkapke/screenshot-desktop | MIT | Screen capture |
-| **ws** | https://github.com/websockets/ws | MIT | WebSocket client/server for the Nexus relay |
+| **ws** | https://github.com/websockets/ws | MIT | WebSocket client/server for the Brain relay |
 | **uuid** | https://github.com/uuidjs/uuid | MIT | Correlation IDs and node/agent identities |
 
 Audio setup instructions: [`packages/audio/INSTALL.md`](./packages/audio/INSTALL.md).

@@ -228,7 +228,7 @@ export function createLocalRunner(opts: LocalRunnerOptions = {}): SkillStepRunne
               output: {
                 tool,
                 args,
-                message: `${tool} requires a Nexus node — run this playbook through MCP skill.run with execute:true and a nodeId, or call ${tool} directly.`,
+                message: `${tool} requires a Brain node — run this playbook through MCP skill.run with execute:true and a nodeId, or call ${tool} directly.`,
               },
             };
           }

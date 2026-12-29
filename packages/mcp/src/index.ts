@@ -1,14 +1,14 @@
 /**
- * Nexus MCP server (stdio).
+ * Brain MCP server (stdio).
  *
  * Exposes one canonical tool set so any MCP client (Claude Code, opencode,
- * Codex, Cursor, Zed, Continue …) can operate any Nexus node. Connects to
+ * Codex, Cursor, Zed, Continue …) can operate any Brain node. Connects to
  * the relay as an agent and forwards `cmd` frames to target nodes.
  *
  * Usage:
- *   nexus-mcp --relay ws://localhost:8080 --room dev --token secret
+ *   brain-mcp --relay ws://localhost:8080 --room dev --token secret
  *   # then add to your MCP client:
- *   # claude mcp add nexus -- nexus-mcp --relay … --room … --token …
+ *   # claude mcp add brain -- brain-mcp --relay … --room … --token …
  */
 
 import { createInterface } from 'node:readline/promises';
@@ -57,7 +57,7 @@ interface McpConfig {
   skillsDirs?: string[];
 }
 
-/** Body tools handled by a Nexus node (everything else is local/agent-level). */
+/** Body tools handled by a Brain node (everything else is local/agent-level). */
 const NODE_TOOL_NAMES = new Set([
   'system.info',
   'shell.exec',
@@ -250,7 +250,7 @@ const MEMORY_TOOLS: Array<{ name: string; description: string; inputSchema: Reco
 /**
  * Skill registry tools (the Brain's Phase 5 skills layer). They run locally in
  * the MCP server, read skill files from disk, and forward playbook steps to
- * Nexus nodes through the relay when `execute: true`.
+ * Brain nodes through the relay when `execute: true`.
  */
 const SKILL_TOOLS: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = [
   {
@@ -299,7 +299,7 @@ const SKILL_TOOLS: Array<{ name: string; description: string; inputSchema: Recor
       properties: {
         id: { type: 'string', description: 'Skill id, e.g. "deploy_static_site", "shell.run", "git_commit_push".' },
         vars: { type: 'object', additionalProperties: true, description: 'Playbook variables, e.g. { siteDir: "D:/site", message: "fix nav" }.' },
-        nodeId: { type: 'string', description: 'Target Nexus node for node-tool steps.' },
+        nodeId: { type: 'string', description: 'Target Brain node for node-tool steps.' },
         execute: { type: 'boolean', description: 'true runs the resolved steps; false/omitted returns the plan only.' },
       },
       required: ['id'],
@@ -399,7 +399,7 @@ function jsonRpcError(id: unknown, code: number, message: string) {
   return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } });
 }
 
-class NexusMcp {
+class BrainMcp {
   private client?: RelayClient;
   private connected = false;
   private pending = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
@@ -626,7 +626,7 @@ class NexusMcp {
                 output: {
                   tool: step.tool,
                   args: step.args,
-                  message: `"${step.tool}" is not a Nexus node tool — complete this step with your own tools.`,
+                  message: `"${step.tool}" is not a Brain node tool — complete this step with your own tools.`,
                 },
               };
             });
@@ -710,7 +710,7 @@ class NexusMcp {
         await this.connect();
       } catch (err: any) {
         throw new Error(
-          `node tool "${tool}" needs the Nexus relay + a registered node, but the relay at ` +
+          `node tool "${tool}" needs the Brain relay + a registered node, but the relay at ` +
             `${this.config.relayUrl} is unreachable. Start the relay and a node ` +
             `(npm run relay -- --port 8080 --token testsecret · npm run node), or use the local ` +
             `tools (memory.*, skill.*) which need no relay. (${err?.message ?? err})`
@@ -795,7 +795,7 @@ class NexusMcp {
       await this.connect();
     } catch (err: any) {
       process.stderr.write(
-        `nexus-mcp: relay unavailable at ${this.config.relayUrl} — starting local-only mode ` +
+        `brain-mcp: relay unavailable at ${this.config.relayUrl} — starting local-only mode ` +
           `(memory/skill tools work; node tools will reconnect on demand): ${err?.message ?? err}\n`
       );
     }
@@ -812,7 +812,7 @@ class NexusMcp {
       try {
         message = JSON.parse(trimmed);
       } catch {
-        process.stderr.write(`nexus-mcp: cannot parse: ${trimmed}\n`);
+        process.stderr.write(`brain-mcp: cannot parse: ${trimmed}\n`);
         continue;
       }
       const response = await this.dispatch(message as Record<string, unknown>);
@@ -840,7 +840,7 @@ class NexusMcp {
           return jsonRpcResponse(id, {
             protocolVersion: '2025-06-18',
             capabilities: { tools: {} },
-            serverInfo: { name: 'nexus-mcp', version: '0.1.0' },
+            serverInfo: { name: 'brain-mcp', version: '0.1.0' },
           });
         case 'initialized':
           return null; // notification, no response
@@ -866,9 +866,9 @@ class NexusMcp {
 
 void (async () => {
   const config: McpConfig = {
-    relayUrl: process.env.NEXUS_RELAY ?? 'ws://localhost:8080',
-    room: process.env.NEXUS_ROOM ?? 'default',
-    token: process.env.NEXUS_TOKEN ?? 'changeme',
+    relayUrl: process.env.BRAIN_RELAY ?? process.env.NEXUS_RELAY ?? 'ws://localhost:8080',
+    room: process.env.BRAIN_ROOM ?? process.env.NEXUS_ROOM ?? 'default',
+    token: process.env.BRAIN_TOKEN ?? process.env.NEXUS_TOKEN ?? 'changeme',
     memoryFile: process.env.BRAIN_MEMORY_FILE || undefined,
   };
   const cli = parseArgs(process.argv.slice(2));
@@ -878,10 +878,10 @@ void (async () => {
   if (cli.memoryFile) config.memoryFile = cli.memoryFile;
   if (cli.skillsDirs?.length) config.skillsDirs = cli.skillsDirs;
 
-  const server = new NexusMcp(config);
+  const server = new BrainMcp(config);
   await server.runStdio();
 })().catch((err) => {
-  console.error('nexus-mcp fatal:', err);
+  console.error('brain-mcp fatal:', err);
   process.exit(1);
 });
 

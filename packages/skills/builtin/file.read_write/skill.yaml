@@ -1,5 +1,5 @@
 name: file.read_write
-description: Read or write a text file inside a Nexus node's declared roots. Set mode=read (default) to read a file, or mode=write with content to create or overwrite it (edit-mode nodes keep a .nexus-bak-<ts> backup).
+description: Read or write a text file inside a Brain node's declared roots. Set mode=read (default) to read a file, or mode=write with content to create or overwrite it (edit-mode nodes keep a .brain-bak-<ts> backup).
 version: 0.1.0
 triggers:
   - read file

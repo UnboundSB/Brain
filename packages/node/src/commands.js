@@ -108,7 +108,7 @@ function systemInfo(ctx) {
             os: process.platform,
             arch: process.arch,
             nodeVersion: process.version,
-            nexusVersion: ctx.config.version,
+            brainVersion: ctx.config.version,
             mode: ctx.config.mode,
             tags: ctx.config.tags,
             hostname: os.hostname(),
@@ -206,7 +206,7 @@ function fileWrite(args, ctx) {
     if (!fs.existsSync(dir))
         fs.mkdirSync(dir, { recursive: true });
     if (ctx.config.mode === 'edit' && fs.existsSync(file)) {
-        const backup = `${file}.nexus-bak-${Date.now()}`;
+        const backup = `${file}.brain-bak-${Date.now()}`;
         try {
             fs.copyFileSync(file, backup);
         }
@@ -735,6 +735,6 @@ function gitCommit(args, ctx) {
     if (!isWithinRoots(repo, ctx.config.roots)) {
         return { ok: false, error: 'path outside declared roots' };
     }
-    const message = typeof args.message === 'string' ? args.message : 'nexus commit';
+    const message = typeof args.message === 'string' ? args.message : 'brain commit';
     return gitCommand(args, ['commit', '-am', message]);
 }

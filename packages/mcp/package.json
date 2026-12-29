@@ -1,7 +1,7 @@
 {
-  "name": "@nexus/mcp",
+  "name": "@brain/mcp",
   "version": "0.1.0",
-  "description": "Nexus MCP server — bridges any MCP client to Nexus agent nodes",
+  "description": "Brain MCP server — bridges any MCP client to Brain agent nodes",
   "main": "./src/index.js",
   "types": "./src/index.ts",
   "private": true,

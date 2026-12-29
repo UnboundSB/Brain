@@ -268,7 +268,7 @@ function printRunResult(result: PlaybookRunResult, out: (s: string) => void): vo
     lines.push('Dry run — pass --execute to run local steps (shell.exec, file.*, git.*).');
     lines.push('Node tools (computer.*, system.info) and web.search run through MCP skill.run with a nodeId.');
   } else if (result.needsAgent) {
-    lines.push('Some steps are agent-level (see "agent:" lines): complete them with your own tools or via a Nexus node.');
+    lines.push('Some steps are agent-level (see "agent:" lines): complete them with your own tools or via a Brain node.');
   }
   out(lines.join('\n') + '\n');
 }

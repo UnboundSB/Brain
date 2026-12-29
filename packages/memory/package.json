@@ -1,5 +1,5 @@
 {
-  "name": "@nexus/memory",
+  "name": "@brain/memory",
   "version": "0.1.0",
   "description": "Brain memory graph — a fast, refreshable working-memory store for agents (goal tree + typed links + auto-advancing focus)",
   "main": "./src/index.js",
