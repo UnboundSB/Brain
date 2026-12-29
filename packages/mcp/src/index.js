@@ -656,7 +656,15 @@ class NexusMcp {
     }
     async callNode(tool, nodeId, args, timeoutMs = 60000) {
         if (!this.client || !this.client.isOpen()) {
-            await this.connect();
+            try {
+                await this.connect();
+            }
+            catch (err) {
+                throw new Error(`node tool "${tool}" needs the Nexus relay + a registered node, but the relay at ` +
+                    `${this.config.relayUrl} is unreachable. Start the relay and a node ` +
+                    `(npm run relay -- --port 8080 --token testsecret · npm run node), or use the local ` +
+                    `tools (memory.*, skill.*) which need no relay. (${err?.message ?? err})`);
+            }
         }
         const frame = { type: 'cmd', id: makeFrameId(), nodeId, tool, args, ts: Date.now() };
         return this.client.request(frame, timeoutMs);
@@ -723,7 +731,17 @@ class NexusMcp {
         return { content, isError: !result.ok };
     }
     async runStdio() {
-        await this.connect();
+        // Best-effort relay connection at startup. Local tools (memory.*, skill.*)
+        // never need the relay; node tools (file.*, shell.*, computer.*) reconnect
+        // on demand inside callNode(). A relay that is not up yet must NOT stop the
+        // server from booting — that would take the local tools down with it.
+        try {
+            await this.connect();
+        }
+        catch (err) {
+            process.stderr.write(`nexus-mcp: relay unavailable at ${this.config.relayUrl} — starting local-only mode ` +
+                `(memory/skill tools work; node tools will reconnect on demand): ${err?.message ?? err}\n`);
+        }
         const rl = createInterface({
             input: process.stdin,
             output: process.stdout,
