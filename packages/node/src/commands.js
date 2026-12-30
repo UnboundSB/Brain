@@ -12,6 +12,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { appendAudit, hashString, safetyVerdict, } from './safety.js';
 import { permitsFile, loadStore, findGrant, requestApproval } from './permits.js';
+import { parseScreen } from './vision.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export async function handleTool(tool, args, ctx) {
     const verdict = safetyVerdict(ctx.config, tool, args, ctx.configDir);
@@ -64,6 +65,8 @@ async function dispatch(tool, args, ctx) {
             return fileList(args, ctx);
         case 'computer.screenshot':
             return computerScreenshot();
+        case 'computer.parse_screen':
+            return parseScreen(args);
         case 'computer.click':
             return computerClick(args);
         case 'computer.move':

@@ -86,6 +86,7 @@ export type ToolName =
   | 'file.write'
   | 'file.list'
   | 'computer.screenshot'
+  | 'computer.parse_screen'
   | 'computer.click'
   | 'computer.move'
   | 'computer.drag'
@@ -107,6 +108,7 @@ export const READ_ONLY_TOOLS: ToolName[] = [
   'file.read',
   'file.list',
   'computer.screenshot',
+  'computer.parse_screen',
   'git.status',
 ];
 

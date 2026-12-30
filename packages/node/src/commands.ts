@@ -21,6 +21,7 @@ import {
   type SafetyVerdict,
 } from './safety.js';
 import { permitsFile, loadStore, findGrant, requestApproval } from './permits.js';
+import { parseScreen } from './vision.js';
 import { type NodeConfig } from './config.js';
 import { type ToolName } from './shared/index.js';
 
@@ -96,6 +97,8 @@ async function dispatch(tool: ToolName, args: unknown, ctx: CommandContext): Pro
       return fileList(args as Record<string, unknown>, ctx);
     case 'computer.screenshot':
       return computerScreenshot();
+    case 'computer.parse_screen':
+      return parseScreen(args as Record<string, unknown>);
     case 'computer.click':
       return computerClick(args as Record<string, unknown>);
     case 'computer.move':

@@ -14,7 +14,7 @@
     "mcp": "node packages/mcp/src/index.js",
     "cli": "node packages/cli/src/index.js",
     "brain": "node packages/cli/src/index.js",
-    "test": "node --test packages/cli/test/cli.test.mjs packages/memory/test/memory.test.mjs packages/skills/test/skills.test.mjs packages/node/test/permits.test.mjs"
+    "test": "node --test packages/cli/test/cli.test.mjs packages/memory/test/memory.test.mjs packages/skills/test/skills.test.mjs packages/node/test/permits.test.mjs packages/node/test/vision.test.mjs"
   },
   "devDependencies": {
     "@types/node": "^24",

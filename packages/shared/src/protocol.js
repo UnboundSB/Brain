@@ -9,6 +9,7 @@ export const READ_ONLY_TOOLS = [
     'file.read',
     'file.list',
     'computer.screenshot',
+    'computer.parse_screen',
     'computer.mouse_get_position',
     'git.status',
 ];

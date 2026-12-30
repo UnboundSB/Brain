@@ -70,7 +70,11 @@ async function main(): Promise<void> {
       configDir: path.dirname(configPath),
       agentId: 'local',
     });
-    console.log(JSON.stringify(result, null, 2));
+    // One-shot dev mode. The audio/vision sidecars are long-lived and hold open
+    // stdio pipes, so node would never exit on its own after a single call. Flush
+    // stdout, then exit explicitly; the sidecar sees stdin EOF and shuts down too.
+    const text = JSON.stringify(result, null, 2);
+    process.stdout.write(text + '\n', () => process.exit(result.ok ? 0 : 1));
     return;
   }
 
