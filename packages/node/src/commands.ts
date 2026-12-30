@@ -370,12 +370,16 @@ function computerClick(args: Record<string, unknown>): CommandResult {
   if (!rj) {
     return { ok: false, error: 'robotjs not installed (npm install robotjs)' };
   }
-  const x = typeof args.x === 'number' ? args.x : 0;
-  const y = typeof args.y === 'number' ? args.y : 0;
+  const x = typeof args.x === 'number' ? args.x : undefined;
+  const y = typeof args.y === 'number' ? args.y : undefined;
   const button = typeof args.button === 'string' ? args.button : 'left';
   const count = typeof args.count === 'number' ? args.count : 1;
-  rj.mouseClick(button, count === 2, x, y);
-  return { ok: true, output: { x, y, button, count } };
+  // robotjs.mouseClick(button, double) clicks at the CURRENT cursor position and
+  // ignores coordinates — so when x/y are given, move there first. (Without this,
+  // click(x, y) fires wherever the mouse already is, missing the target.)
+  if (x !== undefined && y !== undefined) rj.moveMouse(x, y);
+  rj.mouseClick(button, count === 2);
+  return { ok: true, output: { x: x ?? null, y: y ?? null, button, count } };
 }
 
 function robotjsPosition(): { x: number; y: number } | null {
