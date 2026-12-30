@@ -22,6 +22,7 @@ import {
 } from './safety.js';
 import { permitsFile, loadStore, findGrant, requestApproval } from './permits.js';
 import { parseScreen } from './vision.js';
+import { registerResource, touch, defaultIdleMs, status as offloadStatus } from './offload.js';
 import { type NodeConfig } from './config.js';
 import { type ToolName } from './shared/index.js';
 
@@ -172,6 +173,7 @@ function systemInfo(ctx: CommandContext): CommandResult {
       tags: ctx.config.tags,
       hostname: os.hostname(),
       uptime: process.uptime(),
+      offload: offloadStatus(),
     },
   };
 }
@@ -591,6 +593,24 @@ let audioActiveJob: AudioJob | null = null;
 const audioQueue: AudioJob[] = [];
 let audioSeq = 0;
 
+// Dynamic offloader: free the audio sidecar (and its warm Whisper model) once it
+// has been idle. It restarts lazily on the next computer.speak/listen call.
+registerResource({
+  id: 'audio',
+  getIdleMs: defaultIdleMs,
+  isLoaded: () => audioProc !== null,
+  offload: () => {
+    if (audioProc) {
+      try {
+        audioProc.kill();
+      } catch {
+        // already gone
+      }
+      audioProc = null;
+    }
+  },
+});
+
 function ensureAudioProc(): child_process.ChildProcessWithoutNullStreams {
   if (audioProc && audioProc.exitCode === null && !audioProc.killed) return audioProc;
 
@@ -707,6 +727,7 @@ function enqueueAudio(
   timeoutMs: number,
   onLine?: (obj: any) => void
 ): Promise<any[]> {
+  touch('audio');
   return new Promise((resolve, reject) => {
     audioQueue.push({ cmd: cmdObj, timeoutMs, lines: [], onLine, resolve, reject });
     pumpAudioQueue();

@@ -15,6 +15,7 @@ import * as child_process from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { registerResource, touch, defaultIdleMs } from './offload.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 function findPython() {
     for (const c of ['python', 'python3', 'py']) {
@@ -40,6 +41,24 @@ let visionStderrBuf = '';
 let visionActiveJob = null;
 const visionQueue = [];
 let visionSeq = 0;
+// Dynamic offloader: free the vision sidecar (and its warm RapidOCR model) once
+// it has been idle. It restarts lazily on the next computer.parse_screen call.
+registerResource({
+    id: 'vision',
+    getIdleMs: defaultIdleMs,
+    isLoaded: () => visionProc !== null,
+    offload: () => {
+        if (visionProc) {
+            try {
+                visionProc.kill();
+            }
+            catch {
+                // already gone
+            }
+            visionProc = null;
+        }
+    },
+});
 function ensureVisionProc() {
     if (visionProc && visionProc.exitCode === null && !visionProc.killed)
         return visionProc;
@@ -154,6 +173,7 @@ function pumpVisionQueue() {
     }
 }
 function enqueueVision(cmdObj, timeoutMs) {
+    touch('vision');
     return new Promise((resolve, reject) => {
         visionQueue.push({ cmd: cmdObj, timeoutMs, lines: [], resolve, reject });
         pumpVisionQueue();
