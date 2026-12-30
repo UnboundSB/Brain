@@ -11,6 +11,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { appendAudit, hashString, safetyVerdict, } from './safety.js';
+import { permitsFile, loadStore, findGrant, requestApproval } from './permits.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export async function handleTool(tool, args, ctx) {
     const verdict = safetyVerdict(ctx.config, tool, args, ctx.configDir);
@@ -18,16 +19,30 @@ export async function handleTool(tool, args, ctx) {
         await record(ctx, tool, args, 'rejected', verdict.reason);
         return { ok: false, error: verdict.reason ?? 'rejected by safety policy' };
     }
+    let permitReason;
     if (verdict.approvalRequired) {
-        await record(ctx, tool, args, 'pending_approval', 'awaiting human approval');
-        return {
-            ok: false,
-            error: `approval_required: ${tool} needs human approval before execution`,
-        };
+        const permitsPath = permitsFile(path.join(ctx.configDir, '.brain', 'permits.json'));
+        const grant = findGrant(loadStore(permitsPath), tool, ctx.config.nodeId, args);
+        if (!grant) {
+            const pending = requestApproval(permitsPath, {
+                nodeId: ctx.config.nodeId,
+                tool,
+                args,
+                agentId: ctx.agentId,
+            });
+            await record(ctx, tool, args, 'pending_approval', `awaiting permit ${pending.id}`);
+            return {
+                ok: false,
+                error: `approval_required: ${tool} needs a permit from the user. Created pending request ` +
+                    `${pending.id}. The user can approve it with \`brain permit approve ${pending.id}\` or deny ` +
+                    `it with \`brain permit deny ${pending.id}\`. Tell the user the id, then retry after they approve.`,
+            };
+        }
+        permitReason = `permitted by ${grant.id}`;
     }
     try {
         const result = await dispatch(tool, args, ctx);
-        await record(ctx, tool, args, 'ok');
+        await record(ctx, tool, args, 'ok', permitReason);
         return result;
     }
     catch (err) {

@@ -20,6 +20,7 @@ import {
   safetyVerdict,
   type SafetyVerdict,
 } from './safety.js';
+import { permitsFile, loadStore, findGrant, requestApproval } from './permits.js';
 import { type NodeConfig } from './config.js';
 import { type ToolName } from './shared/index.js';
 
@@ -48,17 +49,32 @@ export async function handleTool(
     return { ok: false, error: verdict.reason ?? 'rejected by safety policy' };
   }
 
+  let permitReason: string | undefined;
   if (verdict.approvalRequired) {
-    await record(ctx, tool, args, 'pending_approval', 'awaiting human approval');
-    return {
-      ok: false,
-      error: `approval_required: ${tool} needs human approval before execution`,
-    };
+    const permitsPath = permitsFile(path.join(ctx.configDir, '.brain', 'permits.json'));
+    const grant = findGrant(loadStore(permitsPath), tool, ctx.config.nodeId, args);
+    if (!grant) {
+      const pending = requestApproval(permitsPath, {
+        nodeId: ctx.config.nodeId,
+        tool,
+        args,
+        agentId: ctx.agentId,
+      });
+      await record(ctx, tool, args, 'pending_approval', `awaiting permit ${pending.id}`);
+      return {
+        ok: false,
+        error:
+          `approval_required: ${tool} needs a permit from the user. Created pending request ` +
+          `${pending.id}. The user can approve it with \`brain permit approve ${pending.id}\` or deny ` +
+          `it with \`brain permit deny ${pending.id}\`. Tell the user the id, then retry after they approve.`,
+      };
+    }
+    permitReason = `permitted by ${grant.id}`;
   }
 
   try {
     const result = await dispatch(tool, args, ctx);
-    await record(ctx, tool, args, 'ok');
+    await record(ctx, tool, args, 'ok', permitReason);
     return result;
   } catch (err) {
     await record(ctx, tool, args, 'error', err instanceof Error ? err.message : String(err));

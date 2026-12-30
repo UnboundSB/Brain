@@ -20,6 +20,7 @@ import * as readline from 'readline';
 import { fileURLToPath } from 'url';
 import { runMemoryCli } from '../../memory/src/cli.js';
 import { runSkillsCli } from '../../skills/src/cli.js';
+import { runPermitCli } from '../../node/src/permit-cli.js';
 
 export const VERSION = '0.1.0';
 
@@ -646,6 +647,7 @@ Commands:
   shell, repl    Interactive terminal with directory tracking
   memory, mem    Fast refreshable agent memory: task tree, focus task, facts, links
   skill, skills  Reusable skills: list, search, show, run playbooks, add, learn from traces
+  permit, permits  Grant/deny permits for gated agent actions (human-only: list/grant/approve/deny/revoke)
   help           Show this help
   version        Print version
 
@@ -663,8 +665,10 @@ Examples:
   brain skill list                         list built-in playbooks and SKILL.md skills
   brain skill run deploy_static_site --var siteDir=./site --json
   brain skill learn deploy_static_site --description "..." --trace trace.json
+  brain permit list                          show standing grants + pending agent requests
+  brain permit approve <pendingId>           allow a gated action the agent asked for
 
-Run "brain run --help", "brain code --help", "brain memory help" or "brain skill help" for details.
+Run "brain run --help", "brain code --help", "brain memory help", "brain skill help" or "brain permit help" for details.
 `);
 }
 
@@ -1013,6 +1017,10 @@ export async function main(argv: string[] = process.argv.slice(2)): Promise<numb
   }
   if (cmd === 'skill' || cmd === 'skills') {
     return runSkillsCli(rest);
+  }
+
+  if (cmd === 'permit' || cmd === 'permits') {
+    return runPermitCli(rest);
   }
   process.stderr.write(`Unknown command: ${cmd}\nRun "brain help" for usage.\n`);
   return 2;

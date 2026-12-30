@@ -15,6 +15,7 @@ import * as path from 'node:path';
 import { RelayClient } from './transport.js';
 import { MemoryStore, defaultMemoryFile, formatTree, } from '../../memory/src/store.js';
 import { SkillRegistry, executePlaybook, planPlaybook, summarizeSkill, learnPlaybook, } from '../../skills/src/index.js';
+import { permitsFile, loadStore } from '../../node/src/permits.js';
 let uuidv4Module = null;
 async function getUuidv4() {
     if (!uuidv4Module) {
@@ -350,6 +351,19 @@ function jsonRpcResponse(id, result) {
 function jsonRpcError(id, code, message) {
     return JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } });
 }
+/**
+ * Permission tools (read-only for agents). An agent can SEE standing grants and
+ * pending approval requests so it can relay to the user exactly what to approve —
+ * but it can NEVER grant a permit to itself. Granting is human-only, via
+ * `brain permit ...` on the node's machine.
+ */
+const PERMISSION_TOOLS = [
+    {
+        name: 'permission.list',
+        description: 'List standing permits (grants) and pending approval requests on this node. READ-ONLY for agents: you can see what is pending and tell the user the exact command to run, but you cannot grant or approve a permit yourself. When a tool returns "approval_required: ... pending request <id>", call this to confirm the id, then tell the user to run `brain permit approve <id>` (or `brain permit deny <id>`) on the node machine. The user approves; you retry the original call afterwards.',
+        inputSchema: { type: 'object', properties: {} },
+    },
+];
 class BrainMcp {
     client;
     connected = false;
@@ -367,6 +381,45 @@ class BrainMcp {
             });
         }
         return this.memoryStore;
+    }
+    async handlePermissionCall(name, a) {
+        const str = (v) => (typeof v === 'string' ? v : '');
+        try {
+            const file = permitsFile(str(a.file) || undefined);
+            const store = loadStore(file);
+            if (name === 'permission.list') {
+                const payload = {
+                    file,
+                    grants: store.grants.map((g) => ({
+                        id: g.id,
+                        tool: g.tool,
+                        nodeId: g.nodeId,
+                        scope: g.scope,
+                        expiresAt: g.expiresAt,
+                        note: g.note,
+                    })),
+                    pending: store.pending.map((p) => ({
+                        id: p.id,
+                        tool: p.tool,
+                        nodeId: p.nodeId,
+                        agentId: p.agentId,
+                        args: p.args,
+                        requestedAt: p.requestedAt,
+                    })),
+                    howToGrant: 'Permits are granted by the USER only, via the CLI on the node machine: ' +
+                        '`brain permit approve <pendingId>` (one scoped grant, ~1h) or `brain permit grant <tool> [--scope ...] [--expires ...]`. ' +
+                        'Agents cannot self-grant. After the user approves, retry the original call.',
+                };
+                return { content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }], isError: false };
+            }
+            throw new Error(`Unknown permission tool "${name}"`);
+        }
+        catch (err) {
+            return {
+                content: [{ type: 'text', text: `permission error: ${err?.message ?? String(err)}` }],
+                isError: true,
+            };
+        }
     }
     async handleMemoryCall(name, a) {
         const str = (v) => (typeof v === 'string' ? v : '');
@@ -701,7 +754,7 @@ class BrainMcp {
                 required: ['nodeId'],
             },
         }));
-        return [...nodeTools, ...MEMORY_TOOLS, ...SKILL_TOOLS];
+        return [...nodeTools, ...MEMORY_TOOLS, ...SKILL_TOOLS, ...PERMISSION_TOOLS];
     }
     async handleCall(name, args) {
         const a = args ?? {};
@@ -710,6 +763,9 @@ class BrainMcp {
         }
         if (name.startsWith('skill.')) {
             return this.handleSkillCall(name, a);
+        }
+        if (name.startsWith('permission.')) {
+            return this.handlePermissionCall(name, a);
         }
         const tool = name;
         const nodeId = typeof a.nodeId === 'string' ? a.nodeId : '';
