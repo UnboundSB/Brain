@@ -1,4 +1,5 @@
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import type { NodeOs } from './shared/index.js';
 
@@ -38,7 +39,7 @@ export const DEFAULT_CONFIG: NodeConfig = {
 
 function osHostname(): string {
   try {
-    return require('os').hostname();
+    return os.hostname();
   } catch {
     return 'host';
   }

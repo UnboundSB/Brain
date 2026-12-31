@@ -12,6 +12,11 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { createRequire } from 'module';
+
+// This package is ESM ("type": "module") — bare require() does not exist here.
+// robotjs (and other native CommonJS modules) must be loaded via createRequire.
+const nodeRequire = createRequire(import.meta.url);
 
 import {
   appendAudit,
@@ -359,7 +364,7 @@ async function computerScreenshot(): Promise<CommandResult> {
 
 function robotjs(): any | null {
   try {
-    return require('robotjs');
+    return nodeRequire('robotjs');
   } catch {
     return null;
   }
