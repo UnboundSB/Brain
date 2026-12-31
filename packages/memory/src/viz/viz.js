@@ -42,6 +42,9 @@
     view: { x: 60, y: 40, k: 1 },
     userMoved: false,
     lastOkAt: 0,
+    firstRenderDone: false,
+    prevStatus: new Map(),   // id -> last rendered status, for change-flash on poll
+    changedIds: new Set(),   // cards to flash this render
   };
 
   const orderById = new Map();   // workOrder position
@@ -108,10 +111,7 @@
     const defs = svgEl('defs', {}, el.svg);
     defs.innerHTML =
       '<filter id="focusGlow" x="-40%" y="-40%" width="180%" height="180%">' +
-        '<feDropShadow dx="0" dy="0" stdDeviation="6" flood-color="#ffc857" flood-opacity="0.55"/>' +
-      '</filter>' +
-      '<filter id="matchGlow" x="-40%" y="-40%" width="180%" height="180%">' +
-        '<feDropShadow dx="0" dy="0" stdDeviation="5" flood-color="#62e6ff" flood-opacity="0.5"/>' +
+        '<feDropShadow dx="0" dy="2" stdDeviation="6" flood-color="#a9553a" flood-opacity="0.35"/>' +
       '</filter>';
   }
 
@@ -144,7 +144,7 @@
     const nodes = visibleNodes(roots);
     const byId = new Map(nodes.map((n) => [n.id, n]));
 
-    // connectors: orthogonal elbows, blueprint style
+    // connectors: orthogonal elbows
     for (const n of nodes) {
       if (state.collapsed.has(n.id)) continue;
       for (const c of n.children || []) {
@@ -168,16 +168,24 @@
     }
 
     // cards
+    let cardIndex = 0;
     for (const n of nodes) {
       const p = pos.get(n.id);
       const isFocus = focusIds.has(n.id);
       const isMatch = state.query ? matchesQueryOnly(n) : true;
+      const firstRender = !state.firstRenderDone;
+      const changed = state.changedIds.has(n.id);
+      const cls = nodeCardClass(n, isFocus, isMatch)
+        + (firstRender ? ' is-entering' : '')
+        + (changed ? ' is-changed' : '');
       const g = svgEl('g', {
-        class: nodeCardClass(n, isFocus, isMatch),
+        class: cls,
         transform: `translate(${p.x}, ${p.y})`,
         tabindex: '0', role: 'button',
         'aria-label': `${n.kind} ${n.status}: ${n.title}`,
       }, el.nodeLayer);
+      if (firstRender) g.style.setProperty('--d', Math.min(cardIndex * 26, 650) + 'ms');
+      cardIndex += 1;
 
       svgEl('rect', { class: 'node-rect', x: 0, y: 0, width: CARD_W, height: CARD_H, rx: 10 }, g);
       svgEl('rect', { class: 'node-accent', x: 0, y: 10, width: 3.5, height: CARD_H - 20, rx: 1.75, fill: `var(--kind-${n.kind in KIND_VARS ? n.kind : 'note'})` }, g);
@@ -240,6 +248,9 @@
 
     applyStatusBar();
     if (!state.userMoved) fitView(pos);
+    // flash + entrance play once per adoption; consume them
+    state.changedIds = new Set();
+    state.firstRenderDone = true;
   }
 
   const KIND_VARS = { goal: 1, task: 1, subtask: 1, fact: 1, decision: 1, question: 1, artifact: 1, note: 1, entity: 1 };
@@ -358,16 +369,21 @@
   function selectNode(id) {
     state.selectedId = id;
     render();
-    renderDetail(findNode(id));
+    renderDetail(findNode(id), true);
   }
 
   function esc(s) { return String(s).replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch])); }
   const fmtDate = (ts) => (ts ? new Date(ts).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '—');
 
-  function renderDetail(n) {
+  function renderDetail(n, fresh) {
     if (!n) { el.placeholder.hidden = false; el.body.hidden = true; return; }
     el.placeholder.hidden = true;
     el.body.hidden = false;
+    if (fresh) {
+      el.body.classList.remove('is-fresh');
+      void el.body.offsetWidth; // restart the animation
+      el.body.classList.add('is-fresh');
+    }
     const isFocus = focusIds.has(n.id);
     const rels = (state.data.tree.edges || []).filter((e) => e.from === n.id || e.to === n.id);
     el.body.innerHTML = `
@@ -473,9 +489,31 @@
     if (ev.key === '0' && !typing) { ev.preventDefault(); resetView(); }
   });
 
-  /* ---------- data ---------- */
+  /* Walk every node in the tree, incl. orphans. */
+  function walkAll(fn) {
+    const t = state.data && state.data.tree;
+    if (!t) return;
+    const walk = (n) => { fn(n); for (const c of n.children || []) walk(c); };
+    if (t.root) walk(t.root);
+    for (const o of t.orphans || []) walk(o);
+  }
+
   function adopt(data) {
+    // diff against previously rendered statuses so live polls can flash changed cards
+    const curr = new Map();
+    const prevData = state.data;
     state.data = data;
+    walkAll((n) => curr.set(n.id, n.status));
+    if (prevData) {
+      state.changedIds = new Set();
+      for (const [id, s] of curr) {
+        const before = state.prevStatus.get(id);
+        if (before !== undefined && before !== s) state.changedIds.add(id);
+      }
+    } else {
+      state.changedIds = new Set();
+    }
+    state.prevStatus = curr;
     indexOrder((data.tree && data.tree.workOrder) || []);
     const rootTitle = data.tree && data.tree.root ? data.tree.root.title : null;
     const goal = data.stats && data.stats.rootTitle ? data.stats.rootTitle : rootTitle;
