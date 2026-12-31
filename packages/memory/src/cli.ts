@@ -17,6 +17,7 @@ import * as fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import * as path from 'node:path';
 import { MemoryStore, formatTree, type ContextOptions } from './store.js';
+import { runViz } from './viz.js';
 
 export interface MemoryCliIO {
   out: (text: string) => void;
@@ -52,6 +53,9 @@ Commands:
   unlink <from> <to> [--rel REL]
   search <query...> [--kind K] [--status S] [--limit N]
   tree [rootId] [--depth N] [--include-done] [--json]
+  ui [--port N] [--out FILE] [--no-open]
+            Start a local Task Tree visualizer (default port 4177, opens the
+            browser), or export a self-contained snapshot page with --out
   remove <id>
   stats
 
@@ -360,6 +364,14 @@ export async function runMemoryCli(
         }
         out(json(store.remove(id)));
         return 0;
+      }
+
+      case 'ui': {
+        const { flags } = parseArgs(args, ['port', 'out'], ['open', 'no-open', 'help']);
+        return runViz(
+          { file: memoryFile, port: num(flags.port, 'port'), out: flags.out !== undefined ? String(flags.out) : undefined, open: !flags['no-open'] },
+          io
+        );
       }
 
       case 'stats': {
