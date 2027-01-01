@@ -16,8 +16,8 @@ import type { SkillStepRunner, StepOutcome } from './playbook.js';
 export interface LocalRunnerOptions {
   /** Base directory for relative paths and commands. Default process.cwd(). */
   cwd?: string;
-  /** Default command timeout in ms. Default 120000. */
-  timeoutMs?: number;
+  /** Default command timeout in ms. Default 300000. Pass 'inf' to disable. */
+  timeoutMs?: number | 'inf';
 }
 
 interface ProcResult {
@@ -53,7 +53,7 @@ function killTree(child: child_process.ChildProcess): void {
   }
 }
 
-function runProcess(file: string, args: string[], cwd: string, timeoutMs: number): Promise<ProcResult> {
+function runProcess(file: string, args: string[], cwd: string, timeoutMs: number | null): Promise<ProcResult> {
   return new Promise((resolve) => {
     const started = Date.now();
     let stdout = '';
@@ -81,7 +81,7 @@ function runProcess(file: string, args: string[], cwd: string, timeoutMs: number
     child.stdout?.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
     child.stderr?.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
     let timer: NodeJS.Timeout | undefined;
-    if (timeoutMs > 0) {
+    if (timeoutMs !== null) {
       timer = setTimeout(() => {
         timedOut = true;
         killTree(child);
@@ -124,9 +124,23 @@ function errMsg(err: any): string {
   return err?.message ?? String(err);
 }
 
+/** 300s default; 'inf' (or Infinity) means never interrupt — the command runs to completion. */
+const LOCAL_DEFAULT_TIMEOUT_MS = 300_000;
+
+export function parseLocalTimeout(value: unknown, fallback: number | null = LOCAL_DEFAULT_TIMEOUT_MS): number | null {
+  if (value === Infinity) return null;
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'inf') return null;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.floor(value);
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const n = Number(value.trim());
+    if (n > 0) return Math.floor(n);
+  }
+  return fallback;
+}
+
 export function createLocalRunner(opts: LocalRunnerOptions = {}): SkillStepRunner {
   const baseCwd = path.resolve(opts.cwd ?? process.cwd());
-  const defaultTimeout = opts.timeoutMs ?? 120000;
+  const defaultTimeout = opts.timeoutMs === 'inf' ? null : parseLocalTimeout(opts.timeoutMs, LOCAL_DEFAULT_TIMEOUT_MS);
 
   const resolveCwd = (value: unknown): string =>
     typeof value === 'string' && value.trim() ? path.resolve(baseCwd, value) : baseCwd;
@@ -145,7 +159,7 @@ export function createLocalRunner(opts: LocalRunnerOptions = {}): SkillStepRunne
           const command = typeof args.command === 'string' ? args.command : '';
           if (!command.trim()) return { status: 'error', error: 'shell.exec requires args.command' };
           const cwd = resolveCwd(args.cwd);
-          const timeoutMs = typeof args.timeoutMs === 'number' && args.timeoutMs > 0 ? args.timeoutMs : defaultTimeout;
+          const timeoutMs = parseLocalTimeout(args.timeoutMs, defaultTimeout);
           const inv = shellInvocation(command);
           const res = await runProcess(inv.file, inv.args, cwd, timeoutMs);
           const output = {
@@ -156,6 +170,7 @@ export function createLocalRunner(opts: LocalRunnerOptions = {}): SkillStepRunne
             stderr: res.stderr,
             timedOut: res.timedOut,
             durationMs: res.durationMs,
+            timeoutMs: timeoutMs ?? 'inf',
           };
           if (res.error) return { status: 'error', error: res.error, output };
           if (res.timedOut) return { status: 'error', error: `command timed out after ${timeoutMs} ms`, output };

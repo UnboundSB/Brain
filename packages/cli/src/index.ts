@@ -616,8 +616,10 @@ export async function runInteractiveShell(
 /* ------------------------------------------------------------------ */
 
 export function parseDuration(input: string): number {
-  const m = /^(\d+(?:\.\d+)?)(ms|s|m)?$/i.exec(input.trim());
-  if (!m) throw new Error(`Invalid timeout "${input}" (use e.g. 500ms, 5s, 2m)`);
+  const t = input.trim();
+  if (/^inf(inity)?$/i.test(t)) return 0; // 0 = no timeout, the command runs to completion
+  const m = /^(\d+(?:\.\d+)?)(ms|s|m)?$/i.exec(t);
+  if (!m) throw new Error(`Invalid timeout "${input}" (use e.g. 500ms, 5s, 2m, inf)`);
   const n = Number(m[1]);
   const unit = (m[2] ?? 'ms').toLowerCase();
   if (unit === 'ms') return n;
@@ -680,7 +682,7 @@ Runs a shell command, streams stdout/stderr live, and exits with the command's e
 Options:
   -C, --cwd <dir>        Working directory (default: current directory)
   -s, --shell <kind>     powershell (default on Windows), pwsh, cmd, bash, sh
-  -t, --timeout <dur>    Kill the command after a duration (e.g. 500ms, 30s, 2m)
+  -t, --timeout <dur>    Kill the command after a duration (e.g. 500ms, 30s, 2m, inf)
   -q, --quiet            Suppress streaming output (still captured in --json)
       --json             Print structured JSON instead of streaming output
   -h, --help             Show this help
@@ -701,7 +703,7 @@ Options:
                          (also accepts: py, js, javascript, ps1, bat, ...)
   -f, --file <path>      Run an existing script file
   -C, --cwd <dir>        Working directory
-  -t, --timeout <dur>    Kill after a duration (e.g. 500ms, 30s, 2m)
+  -t, --timeout <dur>    Kill after a duration (e.g. 500ms, 30s, 2m, inf)
   -q, --quiet            Suppress streaming output
       --json             Print structured JSON (includes lang, exitCode, stdout, stderr)
   -h, --help             Show this help

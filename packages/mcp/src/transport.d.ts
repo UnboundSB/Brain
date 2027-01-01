@@ -24,7 +24,7 @@ export declare class RelayClient {
     connect(timeoutMs?: number): Promise<void>;
     isOpen(): boolean;
     send(frame: Frame): boolean;
-    /** Send a command and wait for the matching result. */
+    /** Send a command and wait for the matching result. Non-finite timeoutMs = wait forever. */
     request(frame: CmdFrame, timeoutMs?: number): Promise<CmdResultFrame>;
     close(): void;
     private startHeartbeat;

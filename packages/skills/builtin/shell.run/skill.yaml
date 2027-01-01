@@ -25,8 +25,8 @@ vars:
     default: "."
     description: Working directory on the node (relative to the node process or absolute within roots).
   timeoutMs:
-    default: 60000
-    description: Kill the command after this many milliseconds.
+    default: 300000
+    description: Kill the command after this many milliseconds. Pass "inf" to never interrupt — the command runs to completion.
 steps:
   - name: Run command
     tool: shell.exec

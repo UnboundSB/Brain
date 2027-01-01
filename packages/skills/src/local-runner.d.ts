@@ -11,7 +11,8 @@ import type { SkillStepRunner } from './playbook.js';
 export interface LocalRunnerOptions {
     /** Base directory for relative paths and commands. Default process.cwd(). */
     cwd?: string;
-    /** Default command timeout in ms. Default 120000. */
-    timeoutMs?: number;
+    /** Default command timeout in ms. Default 300000. Pass 'inf' to disable. */
+    timeoutMs?: number | 'inf';
 }
+export declare function parseLocalTimeout(value: unknown, fallback?: number | null): number | null;
 export declare function createLocalRunner(opts?: LocalRunnerOptions): SkillStepRunner;

@@ -95,27 +95,30 @@ export class RelayClient {
     return true;
   }
 
-  /** Send a command and wait for the matching result. */
+  /** Send a command and wait for the matching result. Non-finite timeoutMs = wait forever. */
   request(frame: CmdFrame, timeoutMs = 60000): Promise<CmdResultFrame> {
     return new Promise((resolve, reject) => {
       const id = frame.id || makeFrameId();
       (frame as CmdFrame).id = id;
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`command timeout: ${frame.tool}`));
-      }, timeoutMs);
+      let timer: NodeJS.Timeout | undefined;
+      if (Number.isFinite(timeoutMs)) {
+        timer = setTimeout(() => {
+          this.pending.delete(id);
+          reject(new Error(`command timeout: ${frame.tool}`));
+        }, timeoutMs);
+      }
       this.pending.set(id, {
         resolve: (frame) => {
-          clearTimeout(timer);
+          if (timer) clearTimeout(timer);
           resolve(frame as CmdResultFrame);
         },
         reject: (err) => {
-          clearTimeout(timer);
+          if (timer) clearTimeout(timer);
           reject(err);
         },
       });
       if (!this.send(frame)) {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         this.pending.delete(id);
         reject(new Error('not connected to relay'));
       }

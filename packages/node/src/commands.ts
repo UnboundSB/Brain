@@ -185,46 +185,184 @@ function systemInfo(ctx: CommandContext): CommandResult {
 
 /* ---------------- shell.exec ---------------- */
 
-function shellExec(args: Record<string, unknown>, ctx: CommandContext): CommandResult {
+export const SHELL_DEFAULT_TIMEOUT_MS = 300_000;
+const SHELL_MAX_BUFFER = 10 * 1024 * 1024;
+
+/**
+ * Parse a timeoutMs argument for shell.exec.
+ *   - "inf" (any case) or Infinity  -> null: never interrupt; the command runs to completion
+ *   - positive finite number        -> that many ms; the command is killed when it elapses
+ *   - anything else / missing       -> the 300s default
+ */
+export function parseShellTimeout(value: unknown): number | null {
+  if (value === Infinity) return null;
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'inf') return null;
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.floor(value);
+  if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+    const n = Number(value.trim());
+    if (n > 0) return Math.floor(n);
+  }
+  return SHELL_DEFAULT_TIMEOUT_MS;
+}
+
+function killProcessTree(child: child_process.ChildProcess): void {
+  if (!child.pid) return;
+  if (process.platform === 'win32') {
+    try {
+      child_process.execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      return;
+    } catch {
+      // fall through to plain kill
+    }
+  }
+  try {
+    child.kill();
+  } catch {
+    // already gone
+  }
+}
+
+interface ShellRunResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+  durationMs: number;
+  truncated: boolean;
+  spawnError?: string;
+}
+
+function runShellCaptured(command: string, cwd: string, timeoutMs: number | null): Promise<ShellRunResult> {
+  return new Promise((resolve) => {
+    const started = Date.now();
+    let stdout = '';
+    let stderr = '';
+    let truncated = false;
+    let timedOut = false;
+    let child: child_process.ChildProcess;
+    try {
+      child = child_process.spawn(command, {
+        cwd,
+        shell: true,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env },
+      });
+    } catch (err: any) {
+      resolve({
+        exitCode: 127,
+        stdout: '',
+        stderr: '',
+        timedOut: false,
+        durationMs: Date.now() - started,
+        truncated: false,
+        spawnError: err?.message ?? String(err),
+      });
+      return;
+    }
+    const cap = (current: string, chunk: Buffer): string => {
+      if (current.length >= SHELL_MAX_BUFFER) {
+        truncated = true;
+        return current;
+      }
+      const next = current + chunk.toString('utf8');
+      if (next.length > SHELL_MAX_BUFFER) {
+        truncated = true;
+        return next.slice(0, SHELL_MAX_BUFFER);
+      }
+      return next;
+    };
+    child.stdout?.on('data', (chunk: Buffer) => (stdout = cap(stdout, chunk)));
+    child.stderr?.on('data', (chunk: Buffer) => (stderr = cap(stderr, chunk)));
+    let timer: NodeJS.Timeout | undefined;
+    if (timeoutMs !== null) {
+      timer = setTimeout(() => {
+        timedOut = true;
+        killProcessTree(child);
+      }, timeoutMs);
+    }
+    let settled = false;
+    const finish = (exitCode: number | null, spawnError?: string): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({
+        exitCode,
+        stdout,
+        stderr,
+        timedOut,
+        durationMs: Date.now() - started,
+        truncated,
+        spawnError,
+      });
+    };
+    child.on('error', (err) => finish(127, err.message));
+    child.on('close', (code) => finish(code));
+  });
+}
+
+async function shellExec(args: Record<string, unknown>, ctx: CommandContext): Promise<CommandResult> {
   const command = typeof args.command === 'string' ? args.command : '';
   const cwd =
     typeof args.cwd === 'string' &&
     isWithinRoots(cwdSanitize(args.cwd, ctx.config.roots), ctx.config.roots)
       ? args.cwd
       : process.cwd();
-  const timeoutMs = typeof args.timeoutMs === 'number' ? args.timeoutMs : 30000;
+  const timeoutMs = parseShellTimeout(args.timeoutMs);
   const detached = args.detached === true;
 
   if (!command) return { ok: false, error: 'command is required' };
 
-  try {
-    if (detached) {
+  if (detached) {
+    try {
       const child = child_process.spawn(command, [], {
         cwd,
         detached: true,
+        shell: true,
         stdio: 'ignore',
+        windowsHide: true,
       });
       child.unref();
-      return { ok: true, output: { pid: child.pid, detached: true } };
+      return {
+        ok: true,
+        output: { command, cwd, pid: child.pid, detached: true, timeoutMs: timeoutMs ?? 'inf' },
+      };
+    } catch (err: any) {
+      return { ok: false, error: err?.message ?? String(err) };
     }
+  }
 
-    const result = child_process.execSync(command, {
-      cwd,
-      timeout: timeoutMs,
-      encoding: 'utf8',
-      maxBuffer: 10 * 1024 * 1024,
-      windowsHide: true,
-    });
-    return { ok: true, output: { command, stdout: result, exitCode: 0 } };
-  } catch (err: any) {
-    const stdout = err.stdout != null ? err.stdout : '';
-    const stderr = err.stderr != null ? err.stderr : err.message;
+  const res = await runShellCaptured(command, cwd, timeoutMs);
+  const effective = timeoutMs ?? 'inf';
+  const output = {
+    command,
+    cwd,
+    exitCode: res.exitCode,
+    stdout: res.stdout,
+    stderr: res.stderr,
+    timedOut: res.timedOut,
+    durationMs: res.durationMs,
+    truncated: res.truncated,
+    timeoutMs: effective,
+  };
+  if (res.spawnError) {
+    return { ok: false, output, error: res.spawnError };
+  }
+  if (res.timedOut) {
     return {
       ok: false,
-      output: { command, stdout, stderr, exitCode: err.status ?? -1 },
-      error: stderr || err.message,
+      output,
+      error: 'command timed out after ' + timeoutMs + ' ms and was terminated',
     };
   }
+  if (res.exitCode !== 0) {
+    const tail = res.stderr.trim() ? ': ' + res.stderr.trim().slice(0, 400) : '';
+    return { ok: false, output, error: 'command exited with code ' + res.exitCode + tail };
+  }
+  return { ok: true, output };
 }
 
 function cwdSanitize(cwd: string, roots: string[]): string {

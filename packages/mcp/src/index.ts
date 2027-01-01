@@ -361,7 +361,7 @@ const SKILL_TOOLS: Array<{ name: string; description: string; inputSchema: Recor
 
 const TOOLS = [
   { name: 'system.info', description: 'Return node identity, OS, capabilities, safety mode.' },
-  { name: 'shell.exec', description: 'Run a shell command on a node and return stdout/stderr/exit code.' },
+  { name: 'shell.exec', description: 'Run a shell command on a node. Returns structured output: { command, cwd, exitCode, stdout, stderr, timedOut, durationMs, truncated, timeoutMs }. Default timeout is 300s; pass timeoutMs (milliseconds) or "inf" to never interrupt — "inf" means the command runs to completion and is never killed by Brain.' },
   { name: 'file.read', description: 'Read a file within the node\u2019s declared roots.' },
   { name: 'file.write', description: 'Write a file within the node\u2019s declared roots (edit mode keeps backups).' },
   { name: 'file.list', description: 'List a directory within the node\u2019s declared roots.' },
@@ -416,6 +416,22 @@ const PERMISSION_TOOLS: Array<{ name: string; description: string; inputSchema: 
     inputSchema: { type: 'object', properties: {} },
   },
 ];
+
+const SHELL_CALL_DEFAULT_MS = 305_000; // node default 300s + 5s slack for the result frame
+const INFINITE_WAIT_MS = Number.POSITIVE_INFINITY;
+
+/** How long the MCP server waits for a node's shell.exec result. */
+function shellCallTimeoutMs(args: Record<string, unknown> | undefined): number {
+  const t = args?.timeoutMs;
+  if (t === 'inf' || t === Infinity) return INFINITE_WAIT_MS;
+  const n =
+    typeof t === 'number' && Number.isFinite(t) && t > 0
+      ? t
+      : typeof t === 'string' && /^\d+$/.test(t.trim())
+        ? Number(t.trim())
+        : undefined;
+  return n !== undefined ? n + 5_000 : SHELL_CALL_DEFAULT_MS;
+}
 
 class BrainMcp {
   private client?: RelayClient;
@@ -659,7 +675,12 @@ class BrainMcp {
                     typeof step.args.nodeId === 'string' && step.args.nodeId.trim() ? step.args.nodeId : nodeId,
                 };
                 try {
-                  const timeoutMs = step.tool === 'computer.listen' ? 90000 : 300000;
+                  const timeoutMs =
+                    step.tool === 'computer.listen'
+                      ? 90000
+                      : step.tool === 'shell.exec'
+                        ? shellCallTimeoutMs(step.args as Record<string, unknown>)
+                        : 300000;
                   const result = await this.callNode(step.tool as ToolName, nodeId, stepArgs, timeoutMs);
                   if (!result.ok) {
                     return { status: 'error', error: result.error ?? 'node command failed', output: result.output };
@@ -787,7 +808,7 @@ class BrainMcp {
         type: 'object',
         properties: {
           nodeId: { type: 'string', description: 'Target node id (from system.info / node_list)' },
-          ...(t.name === 'shell.exec' ? { command: { type: 'string' }, cwd: { type: 'string' }, timeoutMs: { type: 'number' }, detached: { type: 'boolean' } } : {}),
+          ...(t.name === 'shell.exec' ? { command: { type: 'string' }, cwd: { type: 'string' }, timeoutMs: { description: 'Timeout in milliseconds (default 300000 = 300s). Pass "inf" (or Infinity) to never interrupt — the command runs to completion. Otherwise the command is terminated once the timeout elapses.', anyOf: [{ type: 'number' }, { type: 'string', enum: ['inf'] }] }, detached: { type: 'boolean' } } : {}),
           ...(t.name.startsWith('file.') ? { path: { type: 'string' }, content: { type: 'string' } } : {}),
           ...(t.name === 'computer.parse_screen' ? { ocr: { type: 'boolean' }, maxUia: { type: 'number' }, maxOcr: { type: 'number' } } : {}),
           ...(t.name === 'computer.click' ? { x: { type: 'number' }, y: { type: 'number' }, button: { type: 'string' }, count: { type: 'number' } } : {}),
@@ -833,7 +854,8 @@ class BrainMcp {
     const nodeId = typeof a.nodeId === 'string' ? a.nodeId : '';
     if (!nodeId) throw new Error('nodeId is required');
 
-    const callTimeoutMs = tool === 'computer.listen' ? 90000 : 60000;
+    const callTimeoutMs =
+      tool === 'computer.listen' ? 90000 : tool === 'shell.exec' ? shellCallTimeoutMs(a) : 60000;
     const result = await this.callNode(tool, nodeId, a, callTimeoutMs);
 
     const content: Array<{ type: 'text' | 'image'; text?: string; data?: string; mimeType?: string }> = [];

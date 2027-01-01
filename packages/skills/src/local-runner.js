@@ -67,7 +67,7 @@ function runProcess(file, args, cwd, timeoutMs) {
         child.stdout?.on('data', (chunk) => (stdout += chunk.toString('utf8')));
         child.stderr?.on('data', (chunk) => (stderr += chunk.toString('utf8')));
         let timer;
-        if (timeoutMs > 0) {
+        if (timeoutMs !== null) {
             timer = setTimeout(() => {
                 timedOut = true;
                 killTree(child);
@@ -109,9 +109,25 @@ function shellInvocation(command) {
 function errMsg(err) {
     return err?.message ?? String(err);
 }
+/** 300s default; 'inf' (or Infinity) means never interrupt — the command runs to completion. */
+const LOCAL_DEFAULT_TIMEOUT_MS = 300_000;
+export function parseLocalTimeout(value, fallback = LOCAL_DEFAULT_TIMEOUT_MS) {
+    if (value === Infinity)
+        return null;
+    if (typeof value === 'string' && value.trim().toLowerCase() === 'inf')
+        return null;
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0)
+        return Math.floor(value);
+    if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
+        const n = Number(value.trim());
+        if (n > 0)
+            return Math.floor(n);
+    }
+    return fallback;
+}
 export function createLocalRunner(opts = {}) {
     const baseCwd = path.resolve(opts.cwd ?? process.cwd());
-    const defaultTimeout = opts.timeoutMs ?? 120000;
+    const defaultTimeout = opts.timeoutMs === 'inf' ? null : parseLocalTimeout(opts.timeoutMs, LOCAL_DEFAULT_TIMEOUT_MS);
     const resolveCwd = (value) => typeof value === 'string' && value.trim() ? path.resolve(baseCwd, value) : baseCwd;
     const resolveFile = (value) => {
         if (typeof value !== 'string' || !value.trim())
@@ -128,7 +144,7 @@ export function createLocalRunner(opts = {}) {
                     if (!command.trim())
                         return { status: 'error', error: 'shell.exec requires args.command' };
                     const cwd = resolveCwd(args.cwd);
-                    const timeoutMs = typeof args.timeoutMs === 'number' && args.timeoutMs > 0 ? args.timeoutMs : defaultTimeout;
+                    const timeoutMs = parseLocalTimeout(args.timeoutMs, defaultTimeout);
                     const inv = shellInvocation(command);
                     const res = await runProcess(inv.file, inv.args, cwd, timeoutMs);
                     const output = {
@@ -139,6 +155,7 @@ export function createLocalRunner(opts = {}) {
                         stderr: res.stderr,
                         timedOut: res.timedOut,
                         durationMs: res.durationMs,
+                        timeoutMs: timeoutMs ?? 'inf',
                     };
                     if (res.error)
                         return { status: 'error', error: res.error, output };

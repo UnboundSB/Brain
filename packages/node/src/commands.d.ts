@@ -18,3 +18,11 @@ export interface CommandResult {
     error?: string;
 }
 export declare function handleTool(tool: ToolName, args: unknown, ctx: CommandContext): Promise<CommandResult>;
+export declare const SHELL_DEFAULT_TIMEOUT_MS = 300000;
+/**
+ * Parse a timeoutMs argument for shell.exec.
+ *   - "inf" (any case) or Infinity  -> null: never interrupt; the command runs to completion
+ *   - positive finite number        -> that many ms; the command is killed when it elapses
+ *   - anything else / missing       -> the 300s default
+ */
+export declare function parseShellTimeout(value: unknown): number | null;
